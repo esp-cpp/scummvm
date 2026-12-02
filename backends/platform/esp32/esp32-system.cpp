@@ -27,6 +27,7 @@
 
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
+#include <sdkconfig.h>
 #include "common/scummsys.h"
 
 #include "backends/events/default/default-events.h"
@@ -485,13 +486,29 @@ std::atomic<bool> s_audioStop{false};
 std::atomic<bool> s_audioDone{false};
 std::string s_gameDir;
 std::string s_status;
+// On the ESP32-P4 (the Tab5) the internal heap also hands out the LP SRAM once
+// the HP SRAM is fragmented (CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP), and
+// code runs several times slower on a stack or buffer there. So there: the
+// mixer's stack in PSRAM (cached, as fast as the HP SRAM) and its buffer from
+// the HP SRAM only (MALLOC_CAP_DMA: all of it is, the LP SRAM is not).
+#if CONFIG_IDF_TARGET_ESP32P4
+#define SVM_AUDIO_STACK_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define SVM_FAST_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT)
+#else
+#define SVM_AUDIO_STACK_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#define SVM_FAST_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#endif
+
 // a state to load when the game starts (save_slot)
 std::string s_loadPath;
 int s_loadSlot = -1;
 
 void audioTask(void *) {
 	const size_t bytes = kMixSamples * 4;
-	byte *buf = (byte *)heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	byte *buf = (byte *)heap_caps_malloc(bytes, SVM_FAST_CAPS);
+	if (!buf) {
+		buf = (byte *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+	}
 	while (!s_audioStop) {
 		Esp32MixerManager *mm = s_system->mixerManager();
 		if (s_system->parked || mm->suspended()) {
@@ -705,7 +722,7 @@ static bool start(const std::string &game_dir, bool paused) {
 	s_audioDone = false;
 	s_running = true;
 	xTaskCreatePinnedToCoreWithCaps(audioTask, "svm_audio", 6 * 1024, nullptr, 15, &s_audioTask, 1,
-	                                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	                                SVM_AUDIO_STACK_CAPS);
 	// engines recurse deeply: a big stack, in PSRAM
 	if (xTaskCreatePinnedToCoreWithCaps(engineTask, "scummvm", 96 * 1024, nullptr, 5, &s_engineTask, 1,
 	                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
