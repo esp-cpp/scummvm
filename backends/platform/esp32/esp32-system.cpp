@@ -53,11 +53,16 @@
 #include "graphics/fontman.h"
 #include "gui/gui-manager.h"
 #include "engines/metaengine.h"
+#include "engines/advancedDetector.h"
+#include "common/debug-channels.h"
+#include "common/osd_message_queue.h"
+#include "graphics/yuv_to_rgb.h"
 
 #include <atomic>
 #include <csetjmp>
 #include <cstdio>
 #include <ctime>
+#include <pthread.h>
 #include <string>
 #include <sys/time.h>
 
@@ -66,6 +71,11 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#if defined(EMU_SDK_CORE_BUILD)
+// built as an emulator-SDK core file (esp-cpp/emu-sdk, on its compat layer):
+// its tasks are the SDK's
+#include "emu/sdk.hpp"
+#endif
 
 #include "box-emu.hpp"
 #include "scummvm_port.hpp"
@@ -80,6 +90,28 @@ namespace {
 constexpr uint kSampleRate = 22050;
 constexpr uint kMixSamples = 512; // per mixCallback(), stereo frames
 
+#if defined(EMU_SDK_CORE_BUILD)
+// (a core has a few SDK mutexes only, and ScummVM makes many: pthread ones,
+// which the SDK keeps track of without a limit; made and destroyed outright:
+// std::recursive_mutex never destroys its pthread mutex, whose lock the
+// firmware made on first use)
+class FreeRtosMutex : public Common::MutexInternal {
+public:
+	FreeRtosMutex() {
+		pthread_mutexattr_t attr;
+		pthread_mutexattr_init(&attr);
+		pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+		pthread_mutex_init(&_m, &attr);
+		pthread_mutexattr_destroy(&attr);
+	}
+	~FreeRtosMutex() override { pthread_mutex_destroy(&_m); }
+	bool lock() override { return pthread_mutex_lock(&_m) == 0; }
+	bool unlock() override { return pthread_mutex_unlock(&_m) == 0; }
+
+private:
+	pthread_mutex_t _m;
+};
+#else
 class FreeRtosMutex : public Common::MutexInternal {
 public:
 	FreeRtosMutex() : _m(xSemaphoreCreateRecursiveMutex()) {}
@@ -90,6 +122,7 @@ public:
 private:
 	SemaphoreHandle_t _m;
 };
+#endif
 
 // Saves go to the file the cart names for the slot (redirected for the
 // duration of one save / load) and to the savepath otherwise (the engine's
@@ -147,6 +180,10 @@ public:
 class OSystem_Esp32 : public ModularMixerBackend, public ModularGraphicsBackend, Common::EventSource {
 public:
 	OSystem_Esp32() { _fsFactory = new POSIXFilesystemFactory(); }
+	~OSystem_Esp32() override {
+		vSemaphoreDelete(requestDone);
+		vSemaphoreDelete(_logMutex);
+	}
 
 	void initBackend() override {
 		_startUs = esp_timer_get_time();
@@ -214,6 +251,7 @@ public:
 	std::atomic<Request> request{Request::NONE};
 	std::string requestPath;
 	int requestSlot = 0;
+	uint32 _requestSinceMs = 0; // (when the request came)
 	bool requestOk = false;
 	SemaphoreHandle_t requestDone = xSemaphoreCreateBinary();
 	bool _quit = false;
@@ -296,6 +334,12 @@ void OSystem_Esp32::service() {
 		parked = true;
 		while (pauseRequested && !quitRequested) {
 			const Request r = request.load();
+			// (a game saves at some moments only, e.g. Star Trek while it
+			// waits for input: not one here, it runs on to the next place it
+			// parks, and the save is tried there; for 2 s at most)
+			if (r != Request::NONE && g_engine && !g_engine->canSaveGameStateCurrently() &&
+			    getMillis() - _requestSinceMs < 2000)
+				break;
 			if (r != Request::NONE) {
 				saves()->redirect = requestPath.c_str();
 				if (!g_engine) {
@@ -318,7 +362,7 @@ void OSystem_Esp32::service() {
 	// the menu drew over the frame and set its own palette
 	graphics()->refresh();
 	// input made in the menu doesn't reach the game
-	_touchFingers = BoxEmu::get().touchpad_data().num_touch_points;
+	_touchFingers = BoxEmu::get().touch_pointer(false).fingers;
 	_pad = 0xFFFF;
 }
 
@@ -368,14 +412,11 @@ void OSystem_Esp32::pollInput() {
 	const int w = gfx->activeWidth(), h = gfx->activeHeight();
 
 	// touch: the screen is a pointer (tap = left click, two fingers = right
-	// click); the frame is centered in the display at display_size()
-	const auto touch = emu.touchpad_data();
-	const int fingers = touch.num_touch_points;
+	// click), in the frame's pixels (the board knows where it shows it)
+	const auto touch = emu.touch_pointer(false);
+	const int fingers = touch.fingers;
 	if (fingers > 0 && w > 0 && h > 0) {
-		const auto [dw, dh] = emu.display_size();
-		const int ox = ((int)emu.lcd_width() - (int)dw) / 2, oy = ((int)emu.lcd_height() - (int)dh) / 2;
-		const int x = CLIP<int>(((int)touch.x - ox) * w / (int)MAX<size_t>(1, dw), 0, w - 1);
-		const int y = CLIP<int>(((int)touch.y - oy) * h / (int)MAX<size_t>(1, dh), 0, h - 1);
+		const auto [x, y] = emu.screen_to_frame(touch.x, touch.y, w, h);
 		if (_touchFingers == 0)
 			moveMouseTo(x, y);
 		else if (!_touchRight)
@@ -479,8 +520,14 @@ void OSystem_Esp32::pollInput() {
 
 namespace {
 
+#if defined(EMU_SDK_CORE_BUILD)
+// (the SDK's tasks: freed by join() once their entry returned)
+emu::sdk::task::Task *s_engineTask = nullptr;
+emu::sdk::task::Task *s_audioTask = nullptr;
+#else
 TaskHandle_t s_engineTask = nullptr;
 TaskHandle_t s_audioTask = nullptr;
+#endif
 std::atomic<bool> s_running{false};
 std::atomic<bool> s_audioStop{false};
 std::atomic<bool> s_audioDone{false};
@@ -491,11 +538,13 @@ std::string s_status;
 // code runs several times slower on a stack or buffer there. So there: the
 // mixer's stack in PSRAM (cached, as fast as the HP SRAM) and its buffer from
 // the HP SRAM only (MALLOC_CAP_DMA: all of it is, the LP SRAM is not).
-#if CONFIG_IDF_TARGET_ESP32P4
+#if CONFIG_IDF_TARGET_ESP32P4 || (defined(EMU_SDK_CORE_BUILD) && defined(__riscv))
 #define SVM_AUDIO_STACK_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define SVM_AUDIO_STACK_KIND emu::sdk::memory::Kind::Psram
 #define SVM_FAST_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT)
 #else
 #define SVM_AUDIO_STACK_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#define SVM_AUDIO_STACK_KIND emu::sdk::memory::Kind::Internal
 #define SVM_FAST_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 #endif
 
@@ -520,10 +569,12 @@ void audioTask(void *) {
 		BoxEmu::get().play_audio(buf, bytes);
 	}
 	heap_caps_free(buf);
+	s_audioDone = true;
+#if !defined(EMU_SDK_CORE_BUILD)
 	// (tasks made WithCaps are freed by vTaskDeleteWithCaps(), from
 	// scummvm_stop(): a self-delete would leave the stack behind)
-	s_audioDone = true;
 	vTaskSuspend(nullptr);
+#endif
 }
 
 // the running engine (for the cleanup after OSystem::quit() jumped out)
@@ -608,11 +659,22 @@ Common::Error createEngine() {
 // The game's arena (esp32-alloc.cpp): what the game allocates while it
 // runs, given back whole when it ends
 uint8_t *s_arenaBlock = nullptr;
+// (a block of the board's for it, scummvm_set_arena(): used instead)
+uint8_t *s_givenArena = nullptr;
+size_t s_givenArenaSize = 0;
 constexpr size_t kArenaMax = 6 * 1024 * 1024;
 constexpr size_t kArenaMin = 1024 * 1024;
 constexpr size_t kArenaMargin = 1024 * 1024; // for the rest of the board meanwhile
 
 void beginArena() {
+	if (s_givenArena) {
+		s_arenaBlock = s_givenArena;
+		if (!scummvm_arena_begin(s_arenaBlock, MIN(kArenaMax, s_givenArenaSize))) {
+			printf("[scummvm] no arena in the board's block: the game uses the heap\n");
+			s_arenaBlock = nullptr;
+		}
+		return;
+	}
 	const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
 	const size_t size = largest > kArenaMargin + kArenaMin ? MIN(kArenaMax, largest - kArenaMargin) : 0;
 	if (size)
@@ -629,7 +691,8 @@ void endArena() {
 		return;
 	// (what's left are the locals of the frames OSystem::quit() jumped over)
 	scummvm_arena_end();
-	heap_caps_free(s_arenaBlock);
+	if (s_arenaBlock != s_givenArena)
+		heap_caps_free(s_arenaBlock);
 	s_arenaBlock = nullptr;
 }
 
@@ -658,7 +721,9 @@ void engineTask(void *) {
 	s_status = err.getCode() == Common::kNoError ? "" : err.getDesc().c_str();
 	printf("[scummvm] engine done: %s\n", s_status.empty() ? "ok" : s_status.c_str());
 	s_running = false;
+#if !defined(EMU_SDK_CORE_BUILD)
 	vTaskSuspend(nullptr); // deleted by scummvm_stop()
+#endif
 }
 
 } // namespace
@@ -721,6 +786,18 @@ static bool start(const std::string &game_dir, bool paused) {
 	s_audioStop = false;
 	s_audioDone = false;
 	s_running = true;
+#if defined(EMU_SDK_CORE_BUILD)
+	// (the SDK's priorities are relative to the caller's: the same ones)
+	const int32_t self = (int32_t)uxTaskPriorityGet(nullptr);
+	s_audioTask = emu::sdk::task::start("svm_audio", audioTask, nullptr, 6 * 1024, 15 - self, 1, SVM_AUDIO_STACK_KIND);
+	// engines recurse deeply: a big stack, in PSRAM
+	s_engineTask = emu::sdk::task::start("scummvm", engineTask, nullptr, 96 * 1024, 5 - self, 1,
+	                                     emu::sdk::memory::Kind::Psram);
+	if (!s_engineTask) {
+		s_running = false;
+		return false;
+	}
+#else
 	xTaskCreatePinnedToCoreWithCaps(audioTask, "svm_audio", 6 * 1024, nullptr, 15, &s_audioTask, 1,
 	                                SVM_AUDIO_STACK_CAPS);
 	// engines recurse deeply: a big stack, in PSRAM
@@ -729,10 +806,16 @@ static bool start(const std::string &game_dir, bool paused) {
 		s_running = false;
 		return false;
 	}
+#endif
 	return true;
 }
 
 bool scummvm_start(const std::string &game_dir) { return start(game_dir, false); }
+
+void scummvm_set_arena(void *block, size_t size) {
+	s_givenArena = size >= kArenaMin ? (uint8_t *)block : nullptr;
+	s_givenArenaSize = s_givenArena ? size : 0;
+}
 
 bool scummvm_running() { return s_running; }
 
@@ -759,6 +842,7 @@ static bool request(OSystem_Esp32::Request r, const std::string &path, int slot)
 		return false;
 	s_system->requestPath = path;
 	s_system->requestSlot = slot;
+	s_system->_requestSinceMs = s_system->getMillis();
 	xSemaphoreTake(s_system->requestDone, 0);
 	s_system->request = r;
 	if (xSemaphoreTake(s_system->requestDone, pdMS_TO_TICKS(20000)) != pdTRUE)
@@ -793,19 +877,50 @@ void scummvm_stop() {
 	}
 	// the engine task has suspended itself (or never started)
 	if (s_engineTask) {
+#if defined(EMU_SDK_CORE_BUILD)
+		emu::sdk::task::join(s_engineTask); // (its entry returned)
+#else
 		while (eTaskGetState(s_engineTask) != eSuspended)
 			vTaskDelay(pdMS_TO_TICKS(1));
 		vTaskDeleteWithCaps(s_engineTask);
+#endif
 		s_engineTask = nullptr;
 	}
 	if (s_audioTask) {
 		s_audioStop = true;
+#if defined(EMU_SDK_CORE_BUILD)
+		emu::sdk::task::join(s_audioTask);
+#else
 		while (!s_audioDone || eTaskGetState(s_audioTask) != eSuspended)
 			vTaskDelay(pdMS_TO_TICKS(1));
 		vTaskDeleteWithCaps(s_audioTask);
+#endif
 		s_audioTask = nullptr;
 	}
 	BoxEmu::get().audio_sample_rate(48000);
+}
+
+void scummvm_shutdown() {
+	scummvm_stop();
+	if (!s_system)
+		return;
+	// (base/main.cpp's, at ScummVM's end; and the detection's cache of the
+	// games' files, which it keeps)
+	AdvancedDetectorCacheManager::destroy();
+	PluginManager::destroy();
+	GUI::GuiManager::destroy();
+	Common::ConfigManager::destroy();
+	Common::DebugManager::destroy();
+	Common::OSDMessageQueue::destroy();
+	Common::SearchManager::destroy();
+	MusicManager::destroy();
+	Graphics::CursorManager::destroy();
+	Graphics::FontManager::destroy();
+	EngineManager::destroy();
+	Graphics::YUVToRGBManager::destroy();
+	s_system->destroy();
+	s_system = nullptr;
+	g_system = nullptr;
 }
 
 std::pair<int, int> scummvm_video_size() {
