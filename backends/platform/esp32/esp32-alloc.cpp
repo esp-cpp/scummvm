@@ -43,6 +43,10 @@
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <multi_heap.h>
+#if defined(EMU_SDK_CORE_BUILD)
+#include <freertos/FreeRTOS.h> // (portMUX_TYPE)
+#include "emu/sdk.hpp"
+#endif
 
 #include "scummvm_port.hpp"
 
@@ -264,6 +268,11 @@ size_t scummvm_arena_end() {
 	printf("[scummvm] arena: peak %u KB used, %u blocks left (%u B), %u allocations outside\n",
 	       (unsigned)((s_arenaEnd - s_arenaBegin - info.minimum_free_bytes) / 1024), (unsigned)info.allocated_blocks,
 	       (unsigned)info.total_allocated_bytes, (unsigned)s_arenaMisses);
+#if defined(EMU_SDK_CORE_BUILD)
+	// (an emulator-SDK core: compat's multi_heap is the SDK's arena, which
+	// is given back: a load restarts the game in a new one)
+	emu::sdk::memory::arena_destroy(s_arena);
+#endif
 	s_arena = nullptr;
 	// (the range stays known: a stale pointer into it is never handed to
 	// the heap's free())
