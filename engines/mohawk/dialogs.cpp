@@ -45,6 +45,9 @@
 #include "mohawk/riven_metaengine.h"
 #endif
 
+// (a build without ScummVM's GUI, SCUMMVM_NO_GUI: no dialogs or options
+// widgets; mohawk.cpp, myst.cpp and metaengine.cpp do without them)
+#ifndef SCUMMVM_NO_GUI
 namespace Mohawk {
 
 // This used to have GUI::Dialog("MohawkDummyDialog"), but that doesn't work with the gui branch merge :P (Sorry, Tanoku!)
@@ -479,3 +482,4 @@ bool MohawkDefaultOptionsWidget::save() {
 }
 
 } // End of namespace Mohawk
+#endif // SCUMMVM_NO_GUI

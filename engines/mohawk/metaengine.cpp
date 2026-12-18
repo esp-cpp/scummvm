@@ -346,6 +346,9 @@ void MohawkMetaEngine::registerDefaultSettings(const Common::String &target) con
 }
 
 GUI::OptionsContainerWidget *MohawkMetaEngine::buildEngineOptionsWidget(GUI::GuiObject *boss, const Common::String &name, const Common::String &target) const {
+#ifdef SCUMMVM_NO_GUI
+	return nullptr; // (the build has no GUI)
+#else
 	Common::String gameId = ConfMan.get("gameid", target);
 
 #ifdef ENABLE_MYST
@@ -360,6 +363,7 @@ GUI::OptionsContainerWidget *MohawkMetaEngine::buildEngineOptionsWidget(GUI::Gui
 #endif
 
 	return new Mohawk::MohawkDefaultOptionsWidget(boss, name, target);
+#endif
 }
 
 #if PLUGIN_ENABLED_DYNAMIC(MOHAWK)

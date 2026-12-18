@@ -48,13 +48,19 @@ MohawkEngine::~MohawkEngine() {
 }
 
 Common::Error MohawkEngine::run() {
+#ifndef SCUMMVM_NO_GUI
 	_pauseDialog = new PauseDialog(this, _("The game is paused. Press any key to continue."));
+#else
+	_pauseDialog = nullptr; // (the build has no GUI: the backend has its own pause)
+#endif
 
 	return Common::kNoError;
 }
 
 void MohawkEngine::pauseGame() {
+#ifndef SCUMMVM_NO_GUI
 	runDialog(*_pauseDialog);
+#endif
 }
 
 Common::SeekableReadStream *MohawkEngine::getResource(uint32 tag, uint16 id) {

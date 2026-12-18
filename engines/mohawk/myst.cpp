@@ -99,7 +99,9 @@ MohawkEngine_Myst::MohawkEngine_Myst(OSystem *syst, const MohawkGameDescription 
 	// We have a custom GMM subclass to show the credits when quitting
 	// and to support the drop page and other actions in the options dialog.
 	assert(!_mainMenuDialog);
+#ifndef SCUMMVM_NO_GUI
 	_mainMenuDialog = new MystMenuDialog(this);
+#endif
 
 	// Enable CD-ROM delay simulation if necessary
 	addCdRomDelay = ConfMan.getBool("cdromdelay");
@@ -770,6 +772,9 @@ void MohawkEngine_Myst::scheduleAction(MystEventAction action) {
 }
 
 void MohawkEngine_Myst::runOptionsDialog() {
+#ifdef SCUMMVM_NO_GUI
+	return; // (the build has no GUI)
+#else
 	GUI::ConfigDialog dlg;
 	int result = runDialog(dlg);
 	if (result > 0) {
@@ -784,6 +789,7 @@ void MohawkEngine_Myst::runOptionsDialog() {
 
 		doAction(static_cast<MystEventAction>(result));
 	}
+#endif
 }
 
 void MohawkEngine_Myst::runCredits() {
