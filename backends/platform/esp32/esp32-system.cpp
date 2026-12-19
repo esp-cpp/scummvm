@@ -47,6 +47,7 @@
 #include "common/events.h"
 #include "common/fs.h"
 #include "common/keyboard.h"
+#include "common/memstream.h"
 #include "common/mutex.h"
 #include "common/queue.h"
 #include "common/savefile.h"
@@ -129,27 +130,37 @@ private:
 
 // Saves go to the file the cart names for the slot (redirected for the
 // duration of one save / load) and to the savepath otherwise (the engine's
-// own lists).
+// own lists). Only the game's state file goes to the slot's: the engine's
+// name for it, getSaveStateName(slot). The other files a game writes with it
+// (Myst's metadata, myst-001.mym next to myst-001.mys) are left out then: the
+// slot is one file, and the state is all a game needs to load.
 class Esp32SaveFileManager : public DefaultSaveFileManager {
 public:
 	Common::String redirect;
-	/// the file the next load reads (a game started to load a state)
+	int redirectSlot = -1;
+	/// the file the next load of the state in `loadOnceSlot` reads (a game
+	/// started to load a state)
 	Common::String loadOnce;
+	int loadOnceSlot = -1;
 
 	Common::InSaveFile *openForLoading(const Common::String &filename) override {
-		if (!loadOnce.empty()) {
+		if (!loadOnce.empty() && isStateFile(filename, loadOnceSlot)) {
 			Common::FSNode node{Common::Path(loadOnce, '/')};
 			loadOnce.clear();
 			return node.exists() ? node.createReadStream() : nullptr;
 		}
 		if (redirect.empty())
 			return DefaultSaveFileManager::openForLoading(filename);
+		if (!isStateFile(filename, redirectSlot))
+			return nullptr;
 		Common::FSNode node{Common::Path(redirect, '/')};
 		return node.exists() ? node.createReadStream() : nullptr;
 	}
 	Common::OutSaveFile *openForSaving(const Common::String &filename, bool compress) override {
 		if (redirect.empty())
 			return DefaultSaveFileManager::openForSaving(filename, compress);
+		if (!isStateFile(filename, redirectSlot))
+			return new Common::OutSaveFile(new Common::MemoryWriteStreamDynamic(DisposeAfterUse::YES));
 		Common::FSNode node{Common::Path(redirect, '/')};
 		Common::SeekableWriteStream *s = node.createWriteStream(false);
 		return s ? new Common::OutSaveFile(s) : nullptr;
@@ -157,7 +168,12 @@ public:
 	bool exists(const Common::String &filename) override {
 		if (redirect.empty())
 			return DefaultSaveFileManager::exists(filename);
-		return Common::FSNode(Common::Path(redirect, '/')).exists();
+		return isStateFile(filename, redirectSlot) && Common::FSNode(Common::Path(redirect, '/')).exists();
+	}
+
+private:
+	static bool isStateFile(const Common::String &filename, int slot) {
+		return g_engine && slot >= 0 && filename.equalsIgnoreCase(g_engine->getSaveStateName(slot));
 	}
 };
 
@@ -269,6 +285,19 @@ public:
 	SemaphoreHandle_t requestDone = xSemaphoreCreateBinary();
 	bool _quit = false;
 
+	/// The events still queued when a game ends, here and in the event
+	/// manager, dropped: their list nodes are in the game's arena, which goes
+	/// with it (the next game, a Load's, would free them)
+	void dropEvents() {
+		_dropping = true; // (pollEvent() gives the manager nothing new)
+		Common::Event e;
+		while (getEventManager()->pollEvent(e)) {
+		}
+		_dropping = false;
+		while (!_events.empty())
+			_events.pop();
+	}
+
 private:
 	// (not a Common::Mutex: that asks g_system, which isn't set while this is made)
 	SemaphoreHandle_t _logMutex = xSemaphoreCreateMutex();
@@ -297,6 +326,7 @@ private:
 
 	int64_t _startUs = 0;
 	Common::Queue<Common::Event> _events;
+	bool _dropping = false;
 	uint32 _lastInputMs = 0;
 	// input state (to generate press / release events)
 	int _touchFingers = 0;
@@ -325,6 +355,8 @@ void OSystem_Esp32::delayMillis(uint msecs) {
 }
 
 bool OSystem_Esp32::pollEvent(Common::Event &event) {
+	if (_dropping)
+		return false;
 	service();
 	pollInput();
 	if (_events.empty())
@@ -355,6 +387,7 @@ void OSystem_Esp32::service() {
 				break;
 			if (r != Request::NONE) {
 				saves()->redirect = requestPath.c_str();
+				saves()->redirectSlot = requestSlot;
 				if (!g_engine) {
 					requestOk = false;
 				} else {
@@ -363,6 +396,7 @@ void OSystem_Esp32::service() {
 					            g_engine->saveGameState(requestSlot, Common::String::format("Slot %d", requestSlot)).getCode() == Common::kNoError;
 				}
 				saves()->redirect.clear();
+				saves()->redirectSlot = -1;
 				request = Request::NONE;
 				xSemaphoreGive(requestDone);
 			}
@@ -374,7 +408,20 @@ void OSystem_Esp32::service() {
 		quit();
 	// the menu drew over the frame and set its own palette
 	graphics()->refresh();
-	// input made in the menu doesn't reach the game
+	// input made in the menu doesn't reach the game; what was held when it
+	// opened was let go in it: the game gets that release (Myst's clicks
+	// last from button down to up)
+	if (_touchFingers > 0)
+		pushMouse(_touchRight ? Common::EVENT_RBUTTONUP : Common::EVENT_LBUTTONUP);
+	_touchRight = false;
+	if (_pad != 0xFFFF) {
+		GamepadState held;
+		held.buttons = _pad;
+		if (held.a) pushMouse(Common::EVENT_LBUTTONUP);
+		if (held.b) pushMouse(Common::EVENT_RBUTTONUP);
+		if (held.start) pushKey(Common::EVENT_KEYUP, Common::KEYCODE_ESCAPE, 27, 0);
+		if (held.select) pushKey(Common::EVENT_KEYUP, Common::KEYCODE_SPACE, ' ', 0);
+	}
 	_touchFingers = BoxEmu::get().touch_pointer(false).fingers;
 	_pad = 0xFFFF;
 }
@@ -615,6 +662,9 @@ void endEngine() {
 		g_system->engineDone();
 		s_run.metaEngine->deleteInstance(s_run.engine, s_run.game, s_run.descriptor);
 	}
+	s_system->dropEvents();
+	s_system->saves()->loadOnce.clear(); // (a load the game never made)
+	s_system->saves()->loadOnceSlot = -1;
 	g_system->getEventManager()->getKeymapper()->cleanupGameKeymaps();
 	s_run.engine = nullptr;
 	s_run.metaEngine = nullptr;
@@ -651,6 +701,7 @@ Common::Error createEngine() {
 		// the engine loads the state as it starts (from the cart's slot file)
 		ConfMan.setInt("save_slot", s_loadSlot, target);
 		s_system->saves()->loadOnce = s_loadPath.c_str();
+		s_system->saves()->loadOnceSlot = s_loadSlot;
 		s_loadSlot = -1;
 	}
 
@@ -675,8 +726,8 @@ Common::Error createEngine() {
 	}
 	engine->setMetaEngine(&metaEngine);
 	engine->initializePath(dir);
-	// the game's keymaps, as base/main.cpp's runGame() adds them (in the
-	// game's arena: endEngine() drops them)
+	// the game's keymaps, as base/main.cpp's runGame() adds them (made
+	// before the game's arena begins, on the heap: endEngine() drops them)
 	Common::Keymapper *keymapper = g_system->getEventManager()->getKeymapper();
 	for (Common::Keymap *keymap : metaEngine.initKeymaps(target.c_str()))
 		keymapper->addGameKeymap(keymap);

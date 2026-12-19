@@ -36,7 +36,9 @@ void scummvm_stop();
 /// scummvm_stop(), then everything scummvm_prepare() made freed: for a
 /// build that goes away with its game (an emulator-SDK core file)
 void scummvm_shutdown();
-/// The game screen as RGB565 (in the board's frame_buffer1) for screenshots
+/// The game screen as RGB565 for screenshots (in the board's frame_buffer1;
+/// a screen bigger than that, Myst's 544x332, in a buffer of the backend's
+/// until the game ends). While the game is parked.
 std::span<uint8_t> scummvm_video_buffer();
 std::pair<int, int> scummvm_video_size();
 

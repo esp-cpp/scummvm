@@ -28,6 +28,9 @@
 
 
 #include "box-emu.hpp"
+#if defined(EMU_SDK_CORE_BUILD)
+#include "emu/sdk.hpp"
+#endif
 
 static const Graphics::PixelFormat kRgb565(2, 5, 6, 5, 0, 11, 5, 0, 0);
 
@@ -124,6 +127,13 @@ void Esp32GraphicsManager::applyNativeSize() {
 	} else {
 		emu.native_size(_screen.w, _screen.h);
 		emu.palette(_pal565[_palIndex], 256);
+#if defined(EMU_SDK_CORE_BUILD)
+		// the picture's shape, which the player's display setting scales: a
+		// 320x200 (640x400) DOS game's drawn for a 4:3 screen, any other its
+		// own (square pixels: Myst's 544x332)
+		const uint h = _screen.h == 200 || _screen.h == 400 ? _screen.h * 6 / 5 : _screen.h;
+		emu::sdk::video::display_size(_screen.w, h);
+#endif
 	}
 }
 

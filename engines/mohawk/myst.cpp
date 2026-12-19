@@ -824,10 +824,14 @@ bool MohawkEngine_Myst::wait(uint32 duration, bool skippable) {
 void MohawkEngine_Myst::pauseEngineIntern(bool pause) {
 	MohawkEngine::pauseEngineIntern(pause);
 
+	// (a backend may pause the game as it starts, a load's: run() makes the
+	// video manager, and its first screen update can park the game)
 	if (pause) {
-		_video->pauseVideos();
+		if (_video)
+			_video->pauseVideos();
 	} else {
-		_video->resumeVideos();
+		if (_video)
+			_video->resumeVideos();
 
 		// We may have missed events while paused
 		_mouseClicked = (_eventMan->getButtonState() & 1) != 0;
