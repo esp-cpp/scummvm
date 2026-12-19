@@ -33,6 +33,9 @@
 #include "backends/events/default/default-events.h"
 #include "backends/fs/posix/posix-fs-factory.h"
 #include "backends/fs/posix/posix-fs.h"
+#include "backends/keymapper/hardware-input.h"
+#include "backends/keymapper/keymap.h"
+#include "backends/keymapper/keymapper.h"
 #include "backends/mixer/mixer.h"
 #include "backends/modular-backend.h"
 #include "backends/platform/esp32/esp32-graphics.h"
@@ -194,6 +197,16 @@ public:
 		_mixerManager = new Esp32MixerManager();
 		_mixerManager->init();
 		BaseBackend::initBackend();
+	}
+
+	// the keymapper's inputs: a mouse (the touch screen, a USB mouse, the
+	// pad's pointer) and a keyboard
+	Common::HardwareInputSet *getHardwareInputSet() override {
+		using namespace Common;
+		CompositeHardwareInputSet *inputs = new CompositeHardwareInputSet();
+		inputs->addHardwareInputSet(new MouseHardwareInputSet(defaultMouseButtons));
+		inputs->addHardwareInputSet(new KeyboardHardwareInputSet(defaultKeys, defaultModifiers));
+		return inputs;
 	}
 
 	Esp32GraphicsManager *graphics() { return (Esp32GraphicsManager *)_graphicsManager; }
@@ -586,11 +599,23 @@ struct RunningEngine {
 	Common::String target;
 } s_run;
 
+// a game screen bigger than the board's frame buffer (Myst's 544 x 332, the
+// buffer 320 x 240): a snapshot buffer of our own, until the game ends
+static uint16_t *s_snapshot = nullptr;
+static size_t s_snapshotPixels = 0;
+
+static void freeSnapshot() {
+	heap_caps_free(s_snapshot);
+	s_snapshot = nullptr;
+	s_snapshotPixels = 0;
+}
+
 void endEngine() {
 	if (s_run.engine) {
 		g_system->engineDone();
 		s_run.metaEngine->deleteInstance(s_run.engine, s_run.game, s_run.descriptor);
 	}
+	g_system->getEventManager()->getKeymapper()->cleanupGameKeymaps();
 	s_run.engine = nullptr;
 	s_run.metaEngine = nullptr;
 	s_run.game = DetectedGame();
@@ -601,6 +626,7 @@ void endEngine() {
 	g_system->getMixer()->stopAll();
 	// (the board's other games want the PSRAM)
 	s_system->graphics()->release();
+	freeSnapshot();
 }
 
 // Detect the game and make its engine (into s_run). Nothing of this stays on
@@ -649,6 +675,11 @@ Common::Error createEngine() {
 	}
 	engine->setMetaEngine(&metaEngine);
 	engine->initializePath(dir);
+	// the game's keymaps, as base/main.cpp's runGame() adds them (in the
+	// game's arena: endEngine() drops them)
+	Common::Keymapper *keymapper = g_system->getEventManager()->getKeymapper();
+	for (Common::Keymap *keymap : metaEngine.initKeymaps(target.c_str()))
+		keymapper->addGameKeymap(keymap);
 	s_run.engine = engine;
 	s_run.metaEngine = &metaEngine;
 	s_run.game = game;
@@ -735,6 +766,10 @@ void scummvm_prepare() {
 		s_system = new OSystem_Esp32();
 		g_system = s_system;
 		s_system->initBackend();
+		// the keymapper's inputs (base/main.cpp's setupKeymapper(), which
+		// this build doesn't run), before anything adds a keymap: a game's
+		// keymaps turn them into its actions (Myst's clicks are one)
+		s_system->getEventManager()->getKeymapper()->registerHardwareInputSet(s_system->getHardwareInputSet(), nullptr);
 		PluginManager::instance().init();
 		PluginManager::instance().loadAllPlugins();
 		PluginManager::instance().loadDetectionPlugin();
@@ -934,6 +969,19 @@ std::span<uint8_t> scummvm_video_buffer() {
 		return {};
 	int w = 0, h = 0;
 	uint16_t *dst = (uint16_t *)BoxEmu::get().frame_buffer1();
-	const size_t n = s_system->graphics()->snapshotRgb565(dst, BoxEmu::FRAME_BUFFER_PIXELS, w, h);
+	size_t room = BoxEmu::FRAME_BUFFER_PIXELS;
+	const size_t pixels = (size_t)s_system->graphics()->getWidth() * s_system->graphics()->getHeight();
+	if (pixels > room) {
+		if (s_snapshotPixels < pixels) {
+			freeSnapshot();
+			s_snapshot = (uint16_t *)heap_caps_malloc(pixels * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			s_snapshotPixels = s_snapshot ? pixels : 0;
+		}
+		if (s_snapshot) {
+			dst = s_snapshot;
+			room = s_snapshotPixels;
+		}
+	}
+	const size_t n = s_system->graphics()->snapshotRgb565(dst, room, w, h);
 	return std::span<uint8_t>((uint8_t *)dst, n * 2);
 }
