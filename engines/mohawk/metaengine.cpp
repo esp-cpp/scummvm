@@ -30,7 +30,9 @@
 
 #include "mohawk/mohawk.h"
 #include "mohawk/dialogs.h"
+#ifndef MOHAWK_NO_LIVINGBOOKS
 #include "mohawk/livingbooks.h"
+#endif
 #include "mohawk/riven_metaengine.h"
 #include "mohawk/myst_metaengine.h"
 
@@ -82,9 +84,11 @@ uint8 MohawkEngine::getGameType() const {
 	return _gameDescription->gameType;
 }
 
+#ifndef MOHAWK_NO_LIVINGBOOKS
 Common::Path MohawkEngine_LivingBooks::getBookInfoFileName() const {
 	return _gameDescription->desc.filesDescriptions[0].fileName;
 }
+#endif
 
 Common::Language MohawkEngine::getLanguage() const {
 	return _gameDescription->desc.language;
@@ -307,8 +311,12 @@ Common::Error MohawkMetaEngine::createInstance(OSystem *syst, Engine **engine, c
 	case Mohawk::GType_LIVINGBOOKSV3:
 	case Mohawk::GType_LIVINGBOOKSV4:
 	case Mohawk::GType_LIVINGBOOKSV5:
+#ifndef MOHAWK_NO_LIVINGBOOKS
 		*engine = new Mohawk::MohawkEngine_LivingBooks(syst, gd);
 		break;
+#else
+		return Common::Error(Common::kUnsupportedGameidError, _s("Living Books support not compiled in"));
+#endif
 	case Mohawk::GType_CSTIME:
 #ifdef ENABLE_CSTIME
 		*engine = new Mohawk::MohawkEngine_CSTime(syst, gd);
@@ -346,6 +354,9 @@ void MohawkMetaEngine::registerDefaultSettings(const Common::String &target) con
 }
 
 GUI::OptionsContainerWidget *MohawkMetaEngine::buildEngineOptionsWidget(GUI::GuiObject *boss, const Common::String &name, const Common::String &target) const {
+#ifdef SCUMMVM_NO_GUI
+	return nullptr; // (the build has no GUI)
+#else
 	Common::String gameId = ConfMan.get("gameid", target);
 
 #ifdef ENABLE_MYST
@@ -360,6 +371,7 @@ GUI::OptionsContainerWidget *MohawkMetaEngine::buildEngineOptionsWidget(GUI::Gui
 #endif
 
 	return new Mohawk::MohawkDefaultOptionsWidget(boss, name, target);
+#endif
 }
 
 #if PLUGIN_ENABLED_DYNAMIC(MOHAWK)

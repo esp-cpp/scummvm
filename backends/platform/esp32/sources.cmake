@@ -1,7 +1,8 @@
-# The ScummVM sources of the esp-cpp emulators' build (startrek engine), relative
-# to the ScummVM root: what ./configure --backend=null --disable-all-engines
-# --enable-engine-static=startrek builds, less the host's platform code, plus
-# this backend. Most of it is dropped again by the linker (--gc-sections).
+# The ScummVM sources of the esp-cpp emulators' build (the startrek engine, and
+# mohawk with its Myst sub-engine), relative to the ScummVM root: what
+# ./configure --backend=null --disable-all-engines --enable-engine-static=startrek
+# builds, less the host's platform code, plus this backend, plus mohawk's
+# module.mk objects for ENABLE_MYST. Most of it is dropped again by the linker (--gc-sections).
 set(SCUMMVM_SOURCES
   audio/adlib_ctmidi.cpp
   audio/adlib_hmisos.cpp
@@ -183,6 +184,53 @@ set(SCUMMVM_SOURCES
   engines/metaengine.cpp
   engines/obsolete.cpp
   engines/savestate.cpp
+  engines/mohawk/bitmap.cpp
+  engines/mohawk/console.cpp
+  engines/mohawk/cursors.cpp
+  engines/mohawk/detection.cpp
+  engines/mohawk/dialogs.cpp
+  engines/mohawk/graphics.cpp
+  engines/mohawk/installer_archive.cpp
+  engines/mohawk/livingbooks.cpp
+  engines/mohawk/livingbooks_animation.cpp
+  engines/mohawk/livingbooks_bookinfo.cpp
+  engines/mohawk/livingbooks_code.cpp
+  engines/mohawk/livingbooks_graphics.cpp
+  engines/mohawk/livingbooks_item.cpp
+  engines/mohawk/livingbooks_itemscript.cpp
+  engines/mohawk/livingbooks_itemtypes.cpp
+  engines/mohawk/livingbooks_lbx.cpp
+  engines/mohawk/livingbooks_menus.cpp
+  engines/mohawk/livingbooks_page.cpp
+  engines/mohawk/metaengine.cpp
+  engines/mohawk/mohawk.cpp
+  engines/mohawk/myst.cpp
+  engines/mohawk/myst_areas.cpp
+  engines/mohawk/myst_card.cpp
+  engines/mohawk/myst_graphics.cpp
+  engines/mohawk/myst_metaengine.cpp
+  engines/mohawk/myst_scripts.cpp
+  engines/mohawk/myst_sound.cpp
+  engines/mohawk/myst_stacks/channelwood.cpp
+  engines/mohawk/myst_stacks/credits.cpp
+  engines/mohawk/myst_stacks/demo.cpp
+  engines/mohawk/myst_stacks/dni.cpp
+  engines/mohawk/myst_stacks/intro.cpp
+  engines/mohawk/myst_stacks/makingof.cpp
+  engines/mohawk/myst_stacks/mechanical.cpp
+  engines/mohawk/myst_stacks/menu.cpp
+  engines/mohawk/myst_stacks/myst.cpp
+  engines/mohawk/myst_stacks/preview.cpp
+  engines/mohawk/myst_stacks/selenitic.cpp
+  engines/mohawk/myst_stacks/slides.cpp
+  engines/mohawk/myst_stacks/stoneship.cpp
+  engines/mohawk/myst_state.cpp
+  engines/mohawk/resource.cpp
+  engines/mohawk/resource_cache.cpp
+  engines/mohawk/riven_metaengine.cpp
+  engines/mohawk/sound.cpp
+  engines/mohawk/video.cpp
+  engines/mohawk/view.cpp
   engines/startrek/actors.cpp
   engines/startrek/awaymission.cpp
   engines/startrek/bitmap.cpp

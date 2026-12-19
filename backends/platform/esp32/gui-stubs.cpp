@@ -139,5 +139,6 @@ void Debugger::preEnter() {}
 void Debugger::postEnter() {}
 bool Debugger::handleCommand(int argc, const char **argv, bool &keepRunning) { return false; }
 void Debugger::registerCmd(const Common::String &cmdname, Debuglet *debuglet) { delete debuglet; }
+void Debugger::registerVarImpl(const Common::String &varname, void *pointer, VarType type, int arraySize) {}
 
 } // namespace GUI

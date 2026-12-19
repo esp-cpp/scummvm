@@ -33,6 +33,9 @@
 #include "backends/events/default/default-events.h"
 #include "backends/fs/posix/posix-fs-factory.h"
 #include "backends/fs/posix/posix-fs.h"
+#include "backends/keymapper/hardware-input.h"
+#include "backends/keymapper/keymap.h"
+#include "backends/keymapper/keymapper.h"
 #include "backends/mixer/mixer.h"
 #include "backends/modular-backend.h"
 #include "backends/platform/esp32/esp32-graphics.h"
@@ -44,6 +47,7 @@
 #include "common/events.h"
 #include "common/fs.h"
 #include "common/keyboard.h"
+#include "common/memstream.h"
 #include "common/mutex.h"
 #include "common/queue.h"
 #include "common/savefile.h"
@@ -126,27 +130,37 @@ private:
 
 // Saves go to the file the cart names for the slot (redirected for the
 // duration of one save / load) and to the savepath otherwise (the engine's
-// own lists).
+// own lists). Only the game's state file goes to the slot's: the engine's
+// name for it, getSaveStateName(slot). The other files a game writes with it
+// (Myst's metadata, myst-001.mym next to myst-001.mys) are left out then: the
+// slot is one file, and the state is all a game needs to load.
 class Esp32SaveFileManager : public DefaultSaveFileManager {
 public:
 	Common::String redirect;
-	/// the file the next load reads (a game started to load a state)
+	int redirectSlot = -1;
+	/// the file the next load of the state in `loadOnceSlot` reads (a game
+	/// started to load a state)
 	Common::String loadOnce;
+	int loadOnceSlot = -1;
 
 	Common::InSaveFile *openForLoading(const Common::String &filename) override {
-		if (!loadOnce.empty()) {
+		if (!loadOnce.empty() && isStateFile(filename, loadOnceSlot)) {
 			Common::FSNode node{Common::Path(loadOnce, '/')};
 			loadOnce.clear();
 			return node.exists() ? node.createReadStream() : nullptr;
 		}
 		if (redirect.empty())
 			return DefaultSaveFileManager::openForLoading(filename);
+		if (!isStateFile(filename, redirectSlot))
+			return nullptr;
 		Common::FSNode node{Common::Path(redirect, '/')};
 		return node.exists() ? node.createReadStream() : nullptr;
 	}
 	Common::OutSaveFile *openForSaving(const Common::String &filename, bool compress) override {
 		if (redirect.empty())
 			return DefaultSaveFileManager::openForSaving(filename, compress);
+		if (!isStateFile(filename, redirectSlot))
+			return new Common::OutSaveFile(new Common::MemoryWriteStreamDynamic(DisposeAfterUse::YES));
 		Common::FSNode node{Common::Path(redirect, '/')};
 		Common::SeekableWriteStream *s = node.createWriteStream(false);
 		return s ? new Common::OutSaveFile(s) : nullptr;
@@ -154,7 +168,12 @@ public:
 	bool exists(const Common::String &filename) override {
 		if (redirect.empty())
 			return DefaultSaveFileManager::exists(filename);
-		return Common::FSNode(Common::Path(redirect, '/')).exists();
+		return isStateFile(filename, redirectSlot) && Common::FSNode(Common::Path(redirect, '/')).exists();
+	}
+
+private:
+	static bool isStateFile(const Common::String &filename, int slot) {
+		return g_engine && slot >= 0 && filename.equalsIgnoreCase(g_engine->getSaveStateName(slot));
 	}
 };
 
@@ -194,6 +213,16 @@ public:
 		_mixerManager = new Esp32MixerManager();
 		_mixerManager->init();
 		BaseBackend::initBackend();
+	}
+
+	// the keymapper's inputs: a mouse (the touch screen, a USB mouse, the
+	// pad's pointer) and a keyboard
+	Common::HardwareInputSet *getHardwareInputSet() override {
+		using namespace Common;
+		CompositeHardwareInputSet *inputs = new CompositeHardwareInputSet();
+		inputs->addHardwareInputSet(new MouseHardwareInputSet(defaultMouseButtons));
+		inputs->addHardwareInputSet(new KeyboardHardwareInputSet(defaultKeys, defaultModifiers));
+		return inputs;
 	}
 
 	Esp32GraphicsManager *graphics() { return (Esp32GraphicsManager *)_graphicsManager; }
@@ -256,6 +285,19 @@ public:
 	SemaphoreHandle_t requestDone = xSemaphoreCreateBinary();
 	bool _quit = false;
 
+	/// The events still queued when a game ends, here and in the event
+	/// manager, dropped: their list nodes are in the game's arena, which goes
+	/// with it (the next game, a Load's, would free them)
+	void dropEvents() {
+		_dropping = true; // (pollEvent() gives the manager nothing new)
+		Common::Event e;
+		while (getEventManager()->pollEvent(e)) {
+		}
+		_dropping = false;
+		while (!_events.empty())
+			_events.pop();
+	}
+
 private:
 	// (not a Common::Mutex: that asks g_system, which isn't set while this is made)
 	SemaphoreHandle_t _logMutex = xSemaphoreCreateMutex();
@@ -284,6 +326,7 @@ private:
 
 	int64_t _startUs = 0;
 	Common::Queue<Common::Event> _events;
+	bool _dropping = false;
 	uint32 _lastInputMs = 0;
 	// input state (to generate press / release events)
 	int _touchFingers = 0;
@@ -312,6 +355,8 @@ void OSystem_Esp32::delayMillis(uint msecs) {
 }
 
 bool OSystem_Esp32::pollEvent(Common::Event &event) {
+	if (_dropping)
+		return false;
 	service();
 	pollInput();
 	if (_events.empty())
@@ -342,6 +387,7 @@ void OSystem_Esp32::service() {
 				break;
 			if (r != Request::NONE) {
 				saves()->redirect = requestPath.c_str();
+				saves()->redirectSlot = requestSlot;
 				if (!g_engine) {
 					requestOk = false;
 				} else {
@@ -350,6 +396,7 @@ void OSystem_Esp32::service() {
 					            g_engine->saveGameState(requestSlot, Common::String::format("Slot %d", requestSlot)).getCode() == Common::kNoError;
 				}
 				saves()->redirect.clear();
+				saves()->redirectSlot = -1;
 				request = Request::NONE;
 				xSemaphoreGive(requestDone);
 			}
@@ -361,7 +408,20 @@ void OSystem_Esp32::service() {
 		quit();
 	// the menu drew over the frame and set its own palette
 	graphics()->refresh();
-	// input made in the menu doesn't reach the game
+	// input made in the menu doesn't reach the game; what was held when it
+	// opened was let go in it: the game gets that release (Myst's clicks
+	// last from button down to up)
+	if (_touchFingers > 0)
+		pushMouse(_touchRight ? Common::EVENT_RBUTTONUP : Common::EVENT_LBUTTONUP);
+	_touchRight = false;
+	if (_pad != 0xFFFF) {
+		GamepadState held;
+		held.buttons = _pad;
+		if (held.a) pushMouse(Common::EVENT_LBUTTONUP);
+		if (held.b) pushMouse(Common::EVENT_RBUTTONUP);
+		if (held.start) pushKey(Common::EVENT_KEYUP, Common::KEYCODE_ESCAPE, 27, 0);
+		if (held.select) pushKey(Common::EVENT_KEYUP, Common::KEYCODE_SPACE, ' ', 0);
+	}
 	_touchFingers = BoxEmu::get().touch_pointer(false).fingers;
 	_pad = 0xFFFF;
 }
@@ -586,11 +646,26 @@ struct RunningEngine {
 	Common::String target;
 } s_run;
 
+// a game screen bigger than the board's frame buffer (Myst's 544 x 332, the
+// buffer 320 x 240): a snapshot buffer of our own, until the game ends
+static uint16_t *s_snapshot = nullptr;
+static size_t s_snapshotPixels = 0;
+
+static void freeSnapshot() {
+	heap_caps_free(s_snapshot);
+	s_snapshot = nullptr;
+	s_snapshotPixels = 0;
+}
+
 void endEngine() {
 	if (s_run.engine) {
 		g_system->engineDone();
 		s_run.metaEngine->deleteInstance(s_run.engine, s_run.game, s_run.descriptor);
 	}
+	s_system->dropEvents();
+	s_system->saves()->loadOnce.clear(); // (a load the game never made)
+	s_system->saves()->loadOnceSlot = -1;
+	g_system->getEventManager()->getKeymapper()->cleanupGameKeymaps();
 	s_run.engine = nullptr;
 	s_run.metaEngine = nullptr;
 	s_run.game = DetectedGame();
@@ -601,6 +676,7 @@ void endEngine() {
 	g_system->getMixer()->stopAll();
 	// (the board's other games want the PSRAM)
 	s_system->graphics()->release();
+	freeSnapshot();
 }
 
 // Detect the game and make its engine (into s_run). Nothing of this stays on
@@ -625,6 +701,7 @@ Common::Error createEngine() {
 		// the engine loads the state as it starts (from the cart's slot file)
 		ConfMan.setInt("save_slot", s_loadSlot, target);
 		s_system->saves()->loadOnce = s_loadPath.c_str();
+		s_system->saves()->loadOnceSlot = s_loadSlot;
 		s_loadSlot = -1;
 	}
 
@@ -649,6 +726,11 @@ Common::Error createEngine() {
 	}
 	engine->setMetaEngine(&metaEngine);
 	engine->initializePath(dir);
+	// the game's keymaps, as base/main.cpp's runGame() adds them (made
+	// before the game's arena begins, on the heap: endEngine() drops them)
+	Common::Keymapper *keymapper = g_system->getEventManager()->getKeymapper();
+	for (Common::Keymap *keymap : metaEngine.initKeymaps(target.c_str()))
+		keymapper->addGameKeymap(keymap);
 	s_run.engine = engine;
 	s_run.metaEngine = &metaEngine;
 	s_run.game = game;
@@ -735,6 +817,10 @@ void scummvm_prepare() {
 		s_system = new OSystem_Esp32();
 		g_system = s_system;
 		s_system->initBackend();
+		// the keymapper's inputs (base/main.cpp's setupKeymapper(), which
+		// this build doesn't run), before anything adds a keymap: a game's
+		// keymaps turn them into its actions (Myst's clicks are one)
+		s_system->getEventManager()->getKeymapper()->registerHardwareInputSet(s_system->getHardwareInputSet(), nullptr);
 		PluginManager::instance().init();
 		PluginManager::instance().loadAllPlugins();
 		PluginManager::instance().loadDetectionPlugin();
@@ -934,6 +1020,19 @@ std::span<uint8_t> scummvm_video_buffer() {
 		return {};
 	int w = 0, h = 0;
 	uint16_t *dst = (uint16_t *)BoxEmu::get().frame_buffer1();
-	const size_t n = s_system->graphics()->snapshotRgb565(dst, BoxEmu::FRAME_BUFFER_PIXELS, w, h);
+	size_t room = BoxEmu::FRAME_BUFFER_PIXELS;
+	const size_t pixels = (size_t)s_system->graphics()->getWidth() * s_system->graphics()->getHeight();
+	if (pixels > room) {
+		if (s_snapshotPixels < pixels) {
+			freeSnapshot();
+			s_snapshot = (uint16_t *)heap_caps_malloc(pixels * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			s_snapshotPixels = s_snapshot ? pixels : 0;
+		}
+		if (s_snapshot) {
+			dst = s_snapshot;
+			room = s_snapshotPixels;
+		}
+	}
+	const size_t n = s_system->graphics()->snapshotRgb565(dst, room, w, h);
 	return std::span<uint8_t>((uint8_t *)dst, n * 2);
 }
