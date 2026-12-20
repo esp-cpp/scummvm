@@ -52,9 +52,16 @@
 #undef USE_DISCORD
 #define BUILTIN_RESOURCES
 #define USE_MIDI
+/* the components scumm wants (configure's add_engine): its Japanese fonts and
+ * FM Towns music (code it links whatever the game); not the C64's SID */
+#define USE_SJIS
+#define USE_FMTOWNS_PC98_AUDIO
+#undef USE_SID_AUDIO
 /* no ScummVM GUI (gui/): its few entry points are stubbed by the backend
  * (backends/platform/esp32/gui-stubs.cpp) */
 #define SCUMMVM_NO_GUI
+/* (so no scumm help dialog in the main menu: there is none) */
+#define DISABLE_HELP
 /* mohawk is here for Myst: its Living Books engine left out (the linker drops
    its code, ~65 KB; those games are detected, and refused) */
 #define MOHAWK_NO_LIVINGBOOKS
