@@ -935,6 +935,11 @@ Common::Error createEngine() {
 	const Plugin *detectionPlugin = EngineMan.findDetectionPlugin(detected.engineId);
 	if (!detectionPlugin)
 		return Common::kMetaEnginePluginNotFound;
+	// the debug channels of this game's engine only, as base/main.cpp's
+	// runGame() sets them: detection left the last engine's registered, and
+	// an engine that adds its own with the same ids is an error() (Myst's
+	// SaveLoad after scumm's)
+	DebugMan.addAllDebugChannels(detectionPlugin->get<MetaEngineDetection>().getDebugChannels());
 	DetectedGame game;
 	const void *descriptor = nullptr;
 	Common::Error err = detectionPlugin->get<MetaEngineDetection>().identifyGame(game, &descriptor);
@@ -978,7 +983,8 @@ constexpr size_t kArenaMargin = 1024 * 1024; // for the rest of the board meanwh
 void beginArena() {
 	if (s_givenArena) {
 		s_arenaBlock = s_givenArena;
-		if (!scummvm_arena_begin(s_arenaBlock, MIN(kArenaMax, s_givenArenaSize))) {
+		// (all of it: the board sized it for the games, scummvm.core's 8 MB)
+		if (!scummvm_arena_begin(s_arenaBlock, s_givenArenaSize)) {
 			printf("[scummvm] no arena in the board's block: the game uses the heap\n");
 			s_arenaBlock = nullptr;
 		}
