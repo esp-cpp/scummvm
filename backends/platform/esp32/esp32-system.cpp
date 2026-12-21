@@ -229,16 +229,22 @@ public:
 
 	// (the screen is a touch screen, which the touch points on directly:
 	// Rebel Assault aims at the touch then, and a double tap skips a video;
-	// the virtual keyboard is the pad's letter picker, pollVirtualKeyboard())
+	// not while a USB mouse is plugged in, which moves the pointer as a mouse
+	// does; the virtual keyboard is the pad's letter picker,
+	// pollVirtualKeyboard())
 	bool hasFeature(Feature f) override {
-		return f == kFeatureTouchscreen || f == kFeatureVirtualKeyboard || ModularGraphicsBackend::hasFeature(f);
+		if (f == kFeatureTouchscreen)
+			return !BoxEmu::get().usb_mouse_present();
+		return f == kFeatureVirtualKeyboard || ModularGraphicsBackend::hasFeature(f);
 	}
 	// (a game shows the virtual keyboard while it wants typing: Rebel Assault
 	// II's pilot name and chapter passwords, SCUMM's text input)
 	void setFeatureState(Feature f, bool enable) override {
-		if (f == kFeatureVirtualKeyboard)
+		if (f == kFeatureVirtualKeyboard) {
+			if (enable && !_vkbdRequested)
+				_vkbdOpens++; // (closed and opened again before the next poll: a new field all the same)
 			_vkbdRequested = enable;
-		else
+		} else
 			ModularGraphicsBackend::setFeatureState(f, enable);
 	}
 	bool getFeatureState(Feature f) override {
@@ -249,6 +255,7 @@ public:
 	/// The game's gone: no virtual keyboard any more
 	void endVirtualKeyboard() {
 		_vkbdRequested = _vkbdOpen = false;
+		_vkbdOpensSeen = _vkbdOpens;
 		_vkbdTaken = 0;
 		_vkbdChars = 0;
 	}
@@ -260,6 +267,7 @@ public:
 	void setPadJoystick(bool on) {
 		releasePad();
 		_padJoystick = on;
+		memset(_joyAxes, 0, sizeof(_joyAxes)); // (the next game's sticks start in the middle)
 	}
 
 	Esp32GraphicsManager *graphics() { return (Esp32GraphicsManager *)_graphicsManager; }
@@ -342,7 +350,7 @@ private:
 	uint _logRepeats = 0;
 
 	void pollInput();
-	void pollJoystick(const GamepadState &pad, int lx, int ly);
+	void pollJoystick(const GamepadState &pad, int lx, int ly, int rx, int ry);
 	void pollKeyboard();
 	void pollVirtualKeyboard(uint16_t buttons, uint32 now);
 	// a key typed: pressed and let go
@@ -396,10 +404,13 @@ private:
 	uint8_t _keys[32] = {};
 	float _padMouseX = 0, _padMouseY = 0, _padSpeed = 0;
 	bool _padJoystick = false;
-	int16 _joyAxes[4] = {}; // (the left stick's x and y, the triggers, as sent)
+	uint16_t _padHeld = 0;  // held as the game started or resumed: not the game's until let go
+	int16 _joyAxes[6] = {}; // (the sticks' x and y, the triggers, as sent)
 	// the pad as the virtual keyboard's letter picker (pollVirtualKeyboard())
 	bool _vkbdRequested = false;  // (the game's setFeatureState())
 	bool _vkbdOpen = false;       // (the picker's view of it: opened / closed in pollInput())
+	uint32 _vkbdOpens = 0;        // (times the game opened it)
+	uint32 _vkbdOpensSeen = 0;    // (... as the picker last saw)
 	bool _vkbdKeyboard = false;   // a USB keyboard typed meanwhile: the pad is the pad again
 	uint16_t _vkbdPrev = 0xFFFF;  // the pad's buttons at the last poll (0xFFFF: held ones don't count)
 	uint16_t _vkbdTaken = 0;      // the presses the picker took: not the game's, until let go
@@ -495,7 +506,7 @@ void OSystem_Esp32::releasePad() {
 	_vkbdPrev = 0xFFFF;
 	_vkbdTaken = 0;
 	if (_pad != 0xFFFF && _padJoystick) {
-		pollJoystick(GamepadState(), 0, 0);
+		pollJoystick(GamepadState(), 0, 0, 0, 0);
 	} else if (_pad != 0xFFFF) {
 		GamepadState held;
 		held.buttons = _pad;
@@ -507,7 +518,7 @@ void OSystem_Esp32::releasePad() {
 	_pad = 0xFFFF;
 }
 
-void OSystem_Esp32::pollJoystick(const GamepadState &pad, int lx, int ly) {
+void OSystem_Esp32::pollJoystick(const GamepadState &pad_, int lx, int ly, int rx, int ry) {
 	using namespace Common;
 	static const JoystickButton kButtons[] = {
 		// (in GamepadState::Button's order: A B X Y SELECT START UP DOWN LEFT RIGHT L R)
@@ -515,17 +526,25 @@ void OSystem_Esp32::pollJoystick(const GamepadState &pad, int lx, int ly) {
 		JOYSTICK_BUTTON_BACK, JOYSTICK_BUTTON_START, JOYSTICK_BUTTON_DPAD_UP, JOYSTICK_BUTTON_DPAD_DOWN,
 		JOYSTICK_BUTTON_DPAD_LEFT, JOYSTICK_BUTTON_DPAD_RIGHT, JOYSTICK_BUTTON_LEFT_SHOULDER,
 		JOYSTICK_BUTTON_RIGHT_SHOULDER};
+	// (a trigger sets its shoulder button too: it's the trigger's axis alone)
+	GamepadState pad = pad_;
+	if (pad.l2)
+		pad.l = 0;
+	if (pad.r2)
+		pad.r = 0;
 	const uint16_t changed = pad.buttons ^ _pad;
 	for (uint i = 0; i < ARRAYSIZE(kButtons); i++) {
 		if ((changed >> i) & 1)
 			pushJoyButton((pad.buttons >> i) & 1, kButtons[i]);
 	}
-	// the stick (a dead zone in its middle) and the triggers (pressed or not)
+	// the sticks (a dead zone in their middle) and the triggers (pressed or not)
 	auto stick = [](int v) -> int16 { return ABS(v) < 4096 ? 0 : (int16)CLIP(v, -32767, 32767); };
-	const int16 now[4] = {stick(lx), stick(ly), (int16)(pad.l2 ? JOYAXIS_MAX : 0), (int16)(pad.r2 ? JOYAXIS_MAX : 0)};
-	static const JoystickAxis kAxes[4] = {JOYSTICK_AXIS_LEFT_STICK_X, JOYSTICK_AXIS_LEFT_STICK_Y,
+	const int16 now[6] = {stick(lx), stick(ly), stick(rx), stick(ry), (int16)(pad.l2 ? JOYAXIS_MAX : 0),
+	                      (int16)(pad.r2 ? JOYAXIS_MAX : 0)};
+	static const JoystickAxis kAxes[6] = {JOYSTICK_AXIS_LEFT_STICK_X, JOYSTICK_AXIS_LEFT_STICK_Y,
+	                                      JOYSTICK_AXIS_RIGHT_STICK_X, JOYSTICK_AXIS_RIGHT_STICK_Y,
 	                                      JOYSTICK_AXIS_LEFT_TRIGGER, JOYSTICK_AXIS_RIGHT_TRIGGER};
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 6; i++) {
 		const int16 was = _joyAxes[i];
 		// (moves of less than 1/64 of the range aren't sent; the middle always is)
 		if (now[i] == was || (now[i] != 0 && ABS(now[i] - was) < 512))
@@ -570,8 +589,9 @@ void OSystem_Esp32::pollVirtualKeyboard(uint16_t buttons, uint32 now) {
 	const int count = (int)sizeof(kPickerChars) - 1;
 
 	// opened or closed by the game since the last poll
-	if (_vkbdRequested != _vkbdOpen) {
+	if (_vkbdRequested != _vkbdOpen || _vkbdOpens != _vkbdOpensSeen) {
 		_vkbdOpen = _vkbdRequested;
+		_vkbdOpensSeen = _vkbdOpens;
 		_vkbdKeyboard = false;
 		_vkbdChars = 0;
 		// (an A to change, unless there's a keyboard to type with)
@@ -718,13 +738,19 @@ void OSystem_Esp32::pollInput() {
 	// joystick (setPadJoystick())
 	GamepadState pad = emu.gamepad_state();
 	pad.buttons &= ~emu.touch_gamepad_state().buttons;
+	if (_pad == 0xFFFF) {
+		// just started or resumed: what's held isn't pressed for the game,
+		// nor let go when it is
+		_padHeld = pad.buttons;
+		_pad = 0;
+	}
+	_padHeld &= pad.buttons;
+	pad.buttons &= ~_padHeld;
 	pollVirtualKeyboard(pad.buttons, now);
 	pad.buttons &= ~_vkbdTaken;
-	if (_pad == 0xFFFF)
-		_pad = pad.buttons; // just resumed: held buttons don't count
 	const auto axes = emu.gamepad_axes();
 	if (_padJoystick) {
-		pollJoystick(pad, axes.lx, axes.ly);
+		pollJoystick(pad, axes.lx, axes.ly, axes.rx, axes.ry);
 		pollKeyboard();
 		return;
 	}

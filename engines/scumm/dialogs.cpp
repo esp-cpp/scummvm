@@ -924,6 +924,9 @@ ValueDisplayDialog::ValueDisplayDialog(const Common::U32String &label, int minVa
 	_label(label), _min(minVal), _max(maxVal),
 	_value(val), _incKey(incKey), _decKey(decKey), _timer(0) {
 	assert(_min <= _value && _value <= _max);
+#ifdef SCUMMVM_NO_GUI
+	setResult(_value); // (no GUI to run it: runModal() gives back the value it shows, as open() would set)
+#endif
 }
 
 void ValueDisplayDialog::drawDialog(GUI::DrawLayer layerToDraw, bool resetClipping) {
