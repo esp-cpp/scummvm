@@ -232,7 +232,8 @@ inline bool inArena(const void *p) {
 }
 
 void *heapAlloc(size_t size) {
-	if (s_arenaAllocating) {
+	// (multi_heap gives nothing for 0 bytes, nor does the heap: not a miss)
+	if (s_arenaAllocating && size) {
 		if (void *p = multi_heap_malloc(s_arena, size))
 			return p;
 		s_arenaMisses++;

@@ -49,6 +49,7 @@ namespace GUI {
 GuiManager::GuiManager() : CommandSender(nullptr) { _launched = false; }
 GuiManager::~GuiManager() {}
 void GuiManager::initTextToSpeech() {}
+void GuiManager::scheduleTopDialogRedraw() {}
 
 // GuiObject / Dialog: no widgets, no drawing
 GuiObject::GuiObject(int x, int y, int w, int h, bool scale) : _x(x), _y(y), _w(w), _h(h), _useRTL(false), _firstWidget(nullptr) {}
@@ -140,5 +141,7 @@ void Debugger::postEnter() {}
 bool Debugger::handleCommand(int argc, const char **argv, bool &keepRunning) { return false; }
 void Debugger::registerCmd(const Common::String &cmdname, Debuglet *debuglet) { delete debuglet; }
 void Debugger::registerVarImpl(const Common::String &varname, void *pointer, VarType type, int arraySize) {}
+void Debugger::detach() {}
+bool Debugger::cmdExit(int argc, const char **argv) { return false; }
 
 } // namespace GUI

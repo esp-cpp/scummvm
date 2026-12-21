@@ -1,8 +1,12 @@
-# The ScummVM sources of the esp-cpp emulators' build (the startrek engine, and
-# mohawk with its Myst sub-engine), relative to the ScummVM root: what
+# The ScummVM sources of the esp-cpp emulators' build (the startrek engine,
+# mohawk with its Myst sub-engine, scumm with its v7/v8 games for Rebel
+# Assault I and II), relative to the ScummVM root: what
 # ./configure --backend=null --disable-all-engines --enable-engine-static=startrek
 # builds, less the host's platform code, plus this backend, plus mohawk's
-# module.mk objects for ENABLE_MYST. Most of it is dropped again by the linker (--gc-sections).
+# module.mk objects for ENABLE_MYST, plus scumm's module.mk objects for
+# ENABLE_SCUMM_7_8 (no HE, no Rebel Assault II PlayStation) with the
+# components scumm needs (sjis, fmtowns_pc98_audio; not sid_audio, which it
+# can do without). Most of it is dropped again by the linker (--gc-sections).
 set(SCUMMVM_SOURCES
   audio/adlib_ctmidi.cpp
   audio/adlib_hmisos.cpp
@@ -69,6 +73,14 @@ set(SCUMMVM_SOURCES
   audio/softsynth/cms.cpp
   audio/softsynth/eas.cpp
   audio/softsynth/fluidsynth.cpp
+  audio/softsynth/fmtowns_pc98/pc98_audio.cpp
+  audio/softsynth/fmtowns_pc98/pcm_common.cpp
+  audio/softsynth/fmtowns_pc98/sega_audio.cpp
+  audio/softsynth/fmtowns_pc98/towns_audio.cpp
+  audio/softsynth/fmtowns_pc98/towns_euphony.cpp
+  audio/softsynth/fmtowns_pc98/towns_pc98_driver.cpp
+  audio/softsynth/fmtowns_pc98/towns_pc98_fmsynth.cpp
+  audio/softsynth/fmtowns_pc98/towns_pc98_plugins.cpp
   audio/softsynth/opl/dbopl.cpp
   audio/softsynth/opl/dosbox.cpp
   audio/softsynth/opl/mame.cpp
@@ -231,6 +243,175 @@ set(SCUMMVM_SOURCES
   engines/mohawk/sound.cpp
   engines/mohawk/video.cpp
   engines/mohawk/view.cpp
+  engines/scumm/actor.cpp
+  engines/scumm/akos.cpp
+  engines/scumm/base-costume-optimised.cpp
+  engines/scumm/base-costume.cpp
+  engines/scumm/bomp.cpp
+  engines/scumm/boxes.cpp
+  engines/scumm/camera.cpp
+  engines/scumm/cdda.cpp
+  engines/scumm/charset-fontdata.cpp
+  engines/scumm/charset.cpp
+  engines/scumm/costume.cpp
+  engines/scumm/cursor.cpp
+  engines/scumm/debugger.cpp
+  engines/scumm/detection.cpp
+  engines/scumm/dialogs.cpp
+  engines/scumm/file.cpp
+  engines/scumm/file_engine.cpp
+  engines/scumm/file_nes.cpp
+  engines/scumm/gfx.cpp
+  engines/scumm/gfx_gui.cpp
+  engines/scumm/gfx_mac.cpp
+  engines/scumm/gfx_nes.cpp
+  engines/scumm/gfx_towns.cpp
+  engines/scumm/he/mixer_he.cpp
+  engines/scumm/he/resource_he.cpp
+  engines/scumm/he/script_v60he.cpp
+  engines/scumm/he/script_v70he.cpp
+  engines/scumm/he/sound_he.cpp
+  engines/scumm/help.cpp
+  engines/scumm/hotspots.cpp
+  engines/scumm/imuse/drivers/amiga.cpp
+  engines/scumm/imuse/drivers/fmtowns.cpp
+  engines/scumm/imuse/drivers/macintosh.cpp
+  engines/scumm/imuse/drivers/midi.cpp
+  engines/scumm/imuse/drivers/pcspk.cpp
+  engines/scumm/imuse/imuse.cpp
+  engines/scumm/imuse/imuse_part.cpp
+  engines/scumm/imuse/imuse_player.cpp
+  engines/scumm/imuse/instrument.cpp
+  engines/scumm/imuse/sysex_samnmax.cpp
+  engines/scumm/imuse/sysex_scumm.cpp
+  engines/scumm/imuse_digi/dimuse_bndmgr.cpp
+  engines/scumm/imuse_digi/dimuse_cmds.cpp
+  engines/scumm/imuse_digi/dimuse_codecs.cpp
+  engines/scumm/imuse_digi/dimuse_dispatch.cpp
+  engines/scumm/imuse_digi/dimuse_engine.cpp
+  engines/scumm/imuse_digi/dimuse_fades.cpp
+  engines/scumm/imuse_digi/dimuse_files.cpp
+  engines/scumm/imuse_digi/dimuse_groups.cpp
+  engines/scumm/imuse_digi/dimuse_internalmixer.cpp
+  engines/scumm/imuse_digi/dimuse_scripts.cpp
+  engines/scumm/imuse_digi/dimuse_sndmgr.cpp
+  engines/scumm/imuse_digi/dimuse_streamer.cpp
+  engines/scumm/imuse_digi/dimuse_tables.cpp
+  engines/scumm/imuse_digi/dimuse_tracks.cpp
+  engines/scumm/imuse_digi/dimuse_triggers.cpp
+  engines/scumm/imuse_digi/dimuse_utils.cpp
+  engines/scumm/imuse_digi/dimuse_wave.cpp
+  engines/scumm/imuse_digi/dimuse_waveout.cpp
+  engines/scumm/input.cpp
+  engines/scumm/insane/insane.cpp
+  engines/scumm/insane/insane_ben.cpp
+  engines/scumm/insane/insane_enemy.cpp
+  engines/scumm/insane/insane_iact.cpp
+  engines/scumm/insane/insane_scenes.cpp
+  engines/scumm/insane/mortimer/campaign.cpp
+  engines/scumm/insane/mortimer/castle.cpp
+  engines/scumm/insane/mortimer/dialogs.cpp
+  engines/scumm/insane/mortimer/flight.cpp
+  engines/scumm/insane/mortimer/interview.cpp
+  engines/scumm/insane/mortimer/mortimer.cpp
+  engines/scumm/insane/mortimer/movie.cpp
+  engines/scumm/insane/mortimer/saveload.cpp
+  engines/scumm/insane/mortimer/scores.cpp
+  engines/scumm/insane/mortimer/text.cpp
+  engines/scumm/insane/rebel/rebel_audio.cpp
+  engines/scumm/insane/rebel/rebel_gamepad.cpp
+  engines/scumm/insane/rebel/rebel_touch.cpp
+  engines/scumm/insane/rebel1/audio.cpp
+  engines/scumm/insane/rebel1/iact.cpp
+  engines/scumm/insane/rebel1/levels.cpp
+  engines/scumm/insane/rebel1/menu.cpp
+  engines/scumm/insane/rebel1/rebel.cpp
+  engines/scumm/insane/rebel1/releases.cpp
+  engines/scumm/insane/rebel1/render.cpp
+  engines/scumm/insane/rebel1/runlevels.cpp
+  engines/scumm/insane/rebel1/saveload.cpp
+  engines/scumm/insane/rebel2/audio.cpp
+  engines/scumm/insane/rebel2/iact.cpp
+  engines/scumm/insane/rebel2/levels.cpp
+  engines/scumm/insane/rebel2/mac_archive.cpp
+  engines/scumm/insane/rebel2/menu.cpp
+  engines/scumm/insane/rebel2/rebel.cpp
+  engines/scumm/insane/rebel2/releases.cpp
+  engines/scumm/insane/rebel2/render.cpp
+  engines/scumm/insane/rebel2/runlevels.cpp
+  engines/scumm/insane/saveload.cpp
+  engines/scumm/ks_check.cpp
+  engines/scumm/macgui/macgui.cpp
+  engines/scumm/macgui/macgui_dialogwindow.cpp
+  engines/scumm/macgui/macgui_impl.cpp
+  engines/scumm/macgui/macgui_indy3.cpp
+  engines/scumm/macgui/macgui_loom.cpp
+  engines/scumm/macgui/macgui_strings.cpp
+  engines/scumm/macgui/macgui_v5.cpp
+  engines/scumm/macgui/macgui_v6.cpp
+  engines/scumm/macgui/macgui_widgets.cpp
+  engines/scumm/metaengine.cpp
+  engines/scumm/midiparser_ro.cpp
+  engines/scumm/nut_renderer.cpp
+  engines/scumm/object.cpp
+  engines/scumm/palette.cpp
+  engines/scumm/playback.cpp
+  engines/scumm/players/player_ad.cpp
+  engines/scumm/players/player_apple2.cpp
+  engines/scumm/players/player_he.cpp
+  engines/scumm/players/player_mac_indy3.cpp
+  engines/scumm/players/player_mac_loom_monkey.cpp
+  engines/scumm/players/player_mac_new.cpp
+  engines/scumm/players/player_mod.cpp
+  engines/scumm/players/player_nes.cpp
+  engines/scumm/players/player_pce.cpp
+  engines/scumm/players/player_sid.cpp
+  engines/scumm/players/player_towns.cpp
+  engines/scumm/players/player_v1.cpp
+  engines/scumm/players/player_v2.cpp
+  engines/scumm/players/player_v2a.cpp
+  engines/scumm/players/player_v2base.cpp
+  engines/scumm/players/player_v2cms.cpp
+  engines/scumm/players/player_v3a.cpp
+  engines/scumm/players/player_v4a.cpp
+  engines/scumm/resource.cpp
+  engines/scumm/resource_v2.cpp
+  engines/scumm/resource_v3.cpp
+  engines/scumm/resource_v4.cpp
+  engines/scumm/room.cpp
+  engines/scumm/saveload.cpp
+  engines/scumm/script.cpp
+  engines/scumm/script_v0.cpp
+  engines/scumm/script_v2.cpp
+  engines/scumm/script_v3.cpp
+  engines/scumm/script_v4.cpp
+  engines/scumm/script_v5.cpp
+  engines/scumm/script_v6.cpp
+  engines/scumm/script_v8.cpp
+  engines/scumm/scumm.cpp
+  engines/scumm/smush/codec1.cpp
+  engines/scumm/smush/codec20.cpp
+  engines/scumm/smush/codec37.cpp
+  engines/scumm/smush/codec47.cpp
+  engines/scumm/smush/rebel/codec_ra1.cpp
+  engines/scumm/smush/rebel/codec_ra2.cpp
+  engines/scumm/smush/rebel/font_rebel2.cpp
+  engines/scumm/smush/rebel/smush_multi_font.cpp
+  engines/scumm/smush/rebel/smush_player_ra1.cpp
+  engines/scumm/smush/rebel/smush_player_ra2.cpp
+  engines/scumm/smush/rebel/smush_player_rebel.cpp
+  engines/scumm/smush/saud.cpp
+  engines/scumm/smush/saud_stream.cpp
+  engines/scumm/smush/smush_player.cpp
+  engines/scumm/sound.cpp
+  engines/scumm/soundcd.cpp
+  engines/scumm/soundse.cpp
+  engines/scumm/string.cpp
+  engines/scumm/string_v7.cpp
+  engines/scumm/usage_bits.cpp
+  engines/scumm/util.cpp
+  engines/scumm/vars.cpp
+  engines/scumm/verbs.cpp
   engines/startrek/actors.cpp
   engines/startrek/awaymission.cpp
   engines/startrek/bitmap.cpp
@@ -342,6 +523,20 @@ set(SCUMMVM_SOURCES
   graphics/korfont.cpp
   graphics/larryScale.cpp
   graphics/maccursor.cpp
+  graphics/macgui/datafiles.cpp
+  graphics/macgui/macbutton.cpp
+  graphics/macgui/macdialog.cpp
+  graphics/macgui/macfontmanager.cpp
+  graphics/macgui/macmenu.cpp
+  graphics/macgui/macpopupmenu.cpp
+  graphics/macgui/mactext.cpp
+  graphics/macgui/mactext-canvas.cpp
+  graphics/macgui/mactext-md.cpp
+  graphics/macgui/mactextwindow.cpp
+  graphics/macgui/macwidget.cpp
+  graphics/macgui/macwindow.cpp
+  graphics/macgui/macwindowborder.cpp
+  graphics/macgui/macwindowmanager.cpp
   graphics/managed_surface.cpp
   graphics/nine_patch.cpp
   graphics/palette.cpp
@@ -364,6 +559,7 @@ set(SCUMMVM_SOURCES
   graphics/scalerplugin.cpp
   graphics/screen.cpp
   graphics/surface.cpp
+  graphics/sjis.cpp
   graphics/svg.cpp
   graphics/thumbnail.cpp
   graphics/transform_struct.cpp
@@ -372,6 +568,7 @@ set(SCUMMVM_SOURCES
   graphics/VectorRendererSpec.cpp
   graphics/wincursor.cpp
   graphics/yuv_to_rgb.cpp
+  gui/error.cpp
   image/ani.cpp
   image/bmp.cpp
   image/cel_3do.cpp

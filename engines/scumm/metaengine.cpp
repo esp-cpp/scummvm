@@ -473,8 +473,13 @@ Common::Error ScummMetaEngine::createInstance(OSystem *syst, Engine **engine,
 	// instantiate the appropriate game engine. Hooray!
 #ifdef ENABLE_SCUMM_7_8
 	if (res.game.id == GID_MORTIMER) {
+#ifdef SCUMMVM_NO_GUI
+		// (its pilot and difficulty choices are ScummVM GUI dialogs)
+		return Common::Error(Common::kUnsupportedGameidError, _s("Mortimer needs ScummVM's GUI, which this build leaves out"));
+#else
 		*engine = new MortimerEngine(syst, (res.game.features & GF_DEMO) != 0);
 		return Common::kNoError;
+#endif
 	}
 #endif
 	switch (res.game.version) {
@@ -688,6 +693,7 @@ GUI::OptionsContainerWidget *ScummMetaEngine::buildMI1OptionsWidget(GUI::GuiObje
 
 
 GUI::OptionsContainerWidget *ScummMetaEngine::buildEngineOptionsWidget(GUI::GuiObject *boss, const Common::String &name, const Common::String &target) const {
+#ifndef SCUMMVM_NO_GUI // (no options dialogs without the GUI: dialogs.cpp leaves the widgets out)
 	Common::String gameid = ConfMan.get("gameid", target);
 	Common::String extra = ConfMan.get("extra", target);
 	Common::Platform platform = Common::parsePlatform(ConfMan.get("platform", target));
@@ -720,6 +726,7 @@ GUI::OptionsContainerWidget *ScummMetaEngine::buildEngineOptionsWidget(GUI::GuiO
 	if (!engineOptions.empty())
 		return new Scumm::ScummGameOptionsWidget(boss, name, target, engineOptions);
 
+#endif
 	return MetaEngine::buildEngineOptionsWidget(boss, name, target);
 }
 

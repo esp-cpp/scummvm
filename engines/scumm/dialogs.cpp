@@ -408,7 +408,11 @@ InfoDialog::InfoDialog(ScummEngine *scumm, int res)
 	Common::Language lang = isCJKLanguage(_vm->_language) ? _vm->_language : Common::UNK_LANG;
 
 	// Width and height are dummy
+#ifdef SCUMMVM_NO_GUI
+	_text = nullptr; // (a build without the GUI: the message is only kept)
+#else
 	_text = new GUI::StaticTextWidget(this, 0, 0, 10, 10, _message, kTextAlignCenter, Common::U32String(), GUI::ThemeEngine::kFontStyleBold, lang);
+#endif
 
 	// Store this for the calls to getStringWidth() and getStringHeight() in reflowLayout().
 	if (lang != Common::UNK_LANG)
@@ -421,16 +425,23 @@ InfoDialog::InfoDialog(ScummEngine *scumm, const U32String &message)
 	_message = message;
 
 	// Width and height are dummy
+#ifdef SCUMMVM_NO_GUI
+	_text = nullptr;
+#else
 	_text = new GUI::StaticTextWidget(this, 0, 0, 10, 10, _message, kTextAlignCenter);
+#endif
 }
 
 void InfoDialog::setInfoText(const U32String &message) {
 	_message = message;
+#ifndef SCUMMVM_NO_GUI
 	_text->setLabel(_message);
+#endif
 	//reflowLayout(); // FIXME: Should we call this here? Depends on the usage patterns, I guess...
 }
 
 void InfoDialog::reflowLayout() {
+#ifndef SCUMMVM_NO_GUI
 	const int screenW = g_system->getOverlayWidth();
 	const int screenH = g_system->getOverlayHeight();
 
@@ -443,6 +454,7 @@ void InfoDialog::reflowLayout() {
 	_y = (screenH - height) / 2;
 
 	_text->setSize(_w, _h);
+#endif
 }
 
 const char *InfoDialog::getPlainEngineString(int stringno, bool forceHardcodedString) {
@@ -882,7 +894,9 @@ ConfirmDialog::ConfirmDialog(ScummEngine *scumm, int res)
 		if (_yesKey >= 'A' && _yesKey <= 'Z')
 			_yesKey += 'a' - 'A';
 
+#ifndef SCUMMVM_NO_GUI
 		_text->setLabel(_message);
+#endif
 		reflowLayout();
 	}
 }
@@ -910,16 +924,20 @@ ValueDisplayDialog::ValueDisplayDialog(const Common::U32String &label, int minVa
 	_label(label), _min(minVal), _max(maxVal),
 	_value(val), _incKey(incKey), _decKey(decKey), _timer(0) {
 	assert(_min <= _value && _value <= _max);
+#ifdef SCUMMVM_NO_GUI
+	setResult(_value); // (no GUI to run it: runModal() gives back the value it shows, as open() would set)
+#endif
 }
 
 void ValueDisplayDialog::drawDialog(GUI::DrawLayer layerToDraw, bool resetClipping) {
 	Dialog::drawDialog(layerToDraw, resetClipping);
-
+#ifndef SCUMMVM_NO_GUI
 	const int labelWidth = _w - 8 - _percentBarWidth;
 	g_gui.theme()->drawText(Common::Rect(_x+4, _y+4, _x+labelWidth+4,
 				_y+g_gui.theme()->getFontHeight()+4), _label);
 	g_gui.theme()->drawSlider(Common::Rect(_x+4+labelWidth, _y+4, _x+_w-4, _y+_h-4),
 				_percentBarWidth * (_value - _min) / (_max - _min));
+#endif
 }
 
 void ValueDisplayDialog::handleTickle() {
@@ -933,7 +951,7 @@ void ValueDisplayDialog::reflowLayout() {
 	const int screenH = g_system->getOverlayHeight();
 
 	_percentBarWidth = screenW * 100 / 640;
-
+#ifndef SCUMMVM_NO_GUI
 	int width = g_gui.getStringWidth(_label) + 16 + _percentBarWidth;
 	int height = g_gui.getFontHeight() + 4 * 2;
 
@@ -941,6 +959,7 @@ void ValueDisplayDialog::reflowLayout() {
 	_y = (screenH - height) / 2;
 	_w = width;
 	_h = height;
+#endif
 }
 
 void ValueDisplayDialog::handleKeyDown(Common::KeyState state) {
@@ -1050,6 +1069,7 @@ void DebugInputDialog::handleKeyDown(Common::KeyState state) {
 
 LoomTownsDifficultyDialog::LoomTownsDifficultyDialog()
 	: Dialog("LoomTownsDifficultyDialog"), _difficulty(-1) {
+#ifndef SCUMMVM_NO_GUI
 	GUI::StaticTextWidget *text1 = new GUI::StaticTextWidget(this, "LoomTownsDifficultyDialog.Description1", _("Select a Proficiency Level."));
 	text1->setAlign(Graphics::kTextAlignCenter);
 	GUI::StaticTextWidget *text2 = new GUI::StaticTextWidget(this, "LoomTownsDifficultyDialog.Description2", _("Refer to your Loom(TM) manual for help."));
@@ -1058,6 +1078,7 @@ LoomTownsDifficultyDialog::LoomTownsDifficultyDialog()
 	new GUI::ButtonWidget(this, "LoomTownsDifficultyDialog.Standard", _("Standard"), Common::U32String(), kStandardCmd);
 	new GUI::ButtonWidget(this, "LoomTownsDifficultyDialog.Practice", _("Practice"), Common::U32String(), kPracticeCmd);
 	new GUI::ButtonWidget(this, "LoomTownsDifficultyDialog.Expert", _("Expert"), Common::U32String(), kExpertCmd);
+#endif
 }
 
 void LoomTownsDifficultyDialog::handleCommand(GUI::CommandSender *sender, uint32 cmd, uint32 data) {
@@ -1083,6 +1104,9 @@ void LoomTownsDifficultyDialog::handleCommand(GUI::CommandSender *sender, uint32
 }
 
 // Game options widgets
+// (none in a build without the GUI, SCUMMVM_NO_GUI: the meta engine makes
+// none there)
+#ifndef SCUMMVM_NO_GUI
 
 void ScummOptionsContainerWidget::load() {
 	int32 enhancementsFlags = (int32)ConfMan.getInt("enhancements", _domain);
@@ -2041,5 +2065,7 @@ void HENetworkGameOptionsWidget::handleCommand(GUI::CommandSender *sender, uint3
 	}
 }
 #endif
+
+#endif // SCUMMVM_NO_GUI
 
 } // End of namespace Scumm
