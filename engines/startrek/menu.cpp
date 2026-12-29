@@ -643,7 +643,7 @@ int StarTrekEngine::mouseMoveEvent() {
 		bitmapName = "walk";
 	}
 
-	_gfx->setMouseBitmap(bitmapName);
+	_gfx->replaceMouseBitmap(bitmapName);
 
 	if (lockMousePoint.x != -1)
 		_gfx->lockMousePosition(lockMousePoint.x, lockMousePoint.y);
@@ -958,7 +958,7 @@ void StarTrekEngine::chooseMouseBitmapForAction(int action, bool withRedOutline)
 		break;
 	}
 
-	_gfx->setMouseBitmap(bitmapName);
+	_gfx->replaceMouseBitmap(bitmapName);
 }
 
 void StarTrekEngine::showQuitGamePrompt(int x, int y) {

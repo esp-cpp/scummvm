@@ -149,16 +149,24 @@ public:
 	/// the game runs on until then: only its state is redirected, what else it
 	/// reads and writes is its own business
 	bool stateOnly = false;
+	/// a state that was asked for and not written in time: written later, it goes
+	/// nowhere (not over the player's own save in that slot of the game)
+	int lateSlot = -1;
 
 	void beginRedirect(const char *path, int slot) {
 		redirect = path;
 		redirectSlot = slot;
 		written = Written::NOT_YET;
 		stateOnly = false;
+		lateSlot = -1;
 	}
 	void endRedirect() {
 		redirect.clear();
 		redirectSlot = -1;
+	}
+	void endRedirectLate() {
+		lateSlot = redirectSlot;
+		endRedirect();
 	}
 
 	Common::InSaveFile *openForLoading(const Common::String &filename) override {
@@ -175,8 +183,12 @@ public:
 		return node.exists() ? node.createReadStream() : nullptr;
 	}
 	Common::OutSaveFile *openForSaving(const Common::String &filename, bool compress) override {
-		if (!isRedirected(filename))
-			return DefaultSaveFileManager::openForSaving(filename, compress);
+		if (!isRedirected(filename)) {
+			if (!isStateFile(filename, lateSlot))
+				return DefaultSaveFileManager::openForSaving(filename, compress);
+			lateSlot = -1;
+			return new Common::OutSaveFile(new Common::MemoryWriteStreamDynamic(DisposeAfterUse::YES));
+		}
 		if (!isStateFile(filename, redirectSlot))
 			return new Common::OutSaveFile(new Common::MemoryWriteStreamDynamic(DisposeAfterUse::YES));
 		Common::FSNode node{Common::Path(redirect, '/')};
@@ -356,6 +368,8 @@ public:
 
 	/// The engine's safe points: timers, the cart's requests (pause / save / load)
 	void service();
+	/// The save that was asked for is over, written or not
+	void endSave();
 
 	// requests from the cart (another task), served on the engine task
 	std::atomic<bool> pauseRequested{false};
@@ -363,7 +377,7 @@ public:
 	std::atomic<bool> parked{false};
 	enum class Request { NONE, SAVE };
 	std::atomic<Request> request{Request::NONE};
-	std::string requestPath;
+	char requestPath[256] = {}; // (not a std::string: it would be in the game's arena, and outlive it)
 	int requestSlot = 0;
 	uint32 _requestSinceMs = 0; // (when the request came)
 	bool _saveAsked = false;    // (the game was, and has not written the file yet)
@@ -488,15 +502,30 @@ bool OSystem_Esp32::pollEvent(Common::Event &event) {
 	return true;
 }
 
+void OSystem_Esp32::endSave() {
+	if (_saveAsked && saves()->written == Esp32SaveFileManager::Written::NOT_YET)
+		saves()->endRedirectLate();
+	else
+		saves()->endRedirect();
+	_saveAsked = false;
+}
+
 void OSystem_Esp32::service() {
 	((DefaultTimerManager *)getTimerManager())->checkTimers();
 	// (an intro may only delay, never poll: quit from here as well)
 	if (quitRequested.exchange(false))
 		quit();
-	if (!pauseRequested)
+	if (_saveAsked && request == Request::NONE)
+		endSave(); // (nobody waits for it any more)
+	if (!pauseRequested) {
+		if (graphics()->held())
+			graphics()->releaseHold();
 		return;
+	}
 	// park (the cart's pause menu is up): the engine is paused, its sound
-	// stops; saves and loads requested meanwhile are done here
+	// stops; saves and loads requested meanwhile are done here. The menu has the
+	// display, also while the game runs on for a save
+	graphics()->hold();
 	{
 		PauseToken token = g_engine ? g_engine->pauseEngine() : PauseToken();
 		parked = true;
@@ -510,7 +539,7 @@ void OSystem_Esp32::service() {
 				break;
 			if (r != Request::NONE) {
 				if (!_saveAsked) {
-					saves()->beginRedirect(requestPath.c_str(), requestSlot);
+					saves()->beginRedirect(requestPath, requestSlot);
 					// (the game's own rules: not during a cutscene, etc.)
 					_saveAsked = g_engine && g_engine->canSaveGameStateCurrently() &&
 					             g_engine->saveGameState(requestSlot, Common::String::format("Slot %d", requestSlot)).getCode() == Common::kNoError;
@@ -523,8 +552,7 @@ void OSystem_Esp32::service() {
 					break;
 				}
 				requestOk = _saveAsked && saves()->written == Esp32SaveFileManager::Written::OK;
-				_saveAsked = false;
-				saves()->endRedirect();
+				endSave();
 				request = Request::NONE;
 				xSemaphoreGive(requestDone);
 			}
@@ -535,7 +563,8 @@ void OSystem_Esp32::service() {
 	if (quitRequested.exchange(false))
 		quit();
 	// the menu drew over the frame and set its own palette
-	graphics()->refresh();
+	if (!pauseRequested)
+		graphics()->releaseHold();
 	// input made in the menu doesn't reach the game; what was held when it
 	// opened was let go in it: the game gets that release (Myst's clicks
 	// last from button down to up)
@@ -956,6 +985,10 @@ void endEngine() {
 	s_system->endVirtualKeyboard();
 	s_system->dropEvents();
 	s_system->renewSaves();
+	// (its stack too: Star Trek leaves cursors on it, and its array is in the
+	// arena once it has grown)
+	Graphics::CursorManager::destroy();
+	CursorMan.isVisible();
 	g_system->getEventManager()->getKeymapper()->cleanupGameKeymaps();
 	s_run.engine = nullptr;
 	s_run.metaEngine = nullptr;
@@ -1173,6 +1206,7 @@ static bool start(const std::string &game_dir, bool paused) {
 	s_system->_quit = false;
 	s_system->quitRequested = false;
 	s_system->pauseRequested = paused;
+	s_system->request = OSystem_Esp32::Request::NONE;
 	s_system->_saveAsked = false;
 	s_system->saves()->endRedirect();
 	s_system->getMixer()->stopAll();
@@ -1233,29 +1267,41 @@ void scummvm_resume() {
 	s_system->pauseRequested = false;
 }
 
-static bool request(OSystem_Esp32::Request r, const std::string &path, int slot) {
-	if (!s_running || !s_system || !s_system->parked)
+// (paths come as plain strings: a std::string made while a game runs is in its
+// arena, and a load outlives that)
+static bool copyPath(char (&to)[256], const char *path) {
+	if (!path || !*path || strlen(path) >= sizeof(to))
 		return false;
-	s_system->requestPath = path;
+	Common::strlcpy(to, path, sizeof(to));
+	return true;
+}
+
+static bool request(OSystem_Esp32::Request r, const char *path, int slot) {
+	if (!s_running || !s_system || !s_system->parked || !copyPath(s_system->requestPath, path))
+		return false;
 	s_system->requestSlot = slot;
 	s_system->_requestSinceMs = s_system->getMillis();
 	xSemaphoreTake(s_system->requestDone, 0);
 	s_system->request = r;
-	if (xSemaphoreTake(s_system->requestDone, pdMS_TO_TICKS(20000)) != pdTRUE)
-		return false;
-	return s_system->requestOk;
+	// (20 s at most, or until the game ends by itself)
+	for (int i = 0; i < 200 && s_running; i++)
+		if (xSemaphoreTake(s_system->requestDone, pdMS_TO_TICKS(100)) == pdTRUE)
+			return s_system->requestOk;
+	s_system->request = OSystem_Esp32::Request::NONE;
+	return xSemaphoreTake(s_system->requestDone, 0) == pdTRUE && s_system->requestOk;
 }
 
-bool scummvm_save(const std::string &path, int slot) { return request(OSystem_Esp32::Request::SAVE, path, slot); }
+bool scummvm_save(const char *path, int slot) { return request(OSystem_Esp32::Request::SAVE, path, slot); }
 
 // Engines load a state best as they start (ScummVM's save_slot): the game
 // is restarted with it, parked like the one it replaces (the pause menu is up)
-bool scummvm_load(const std::string &path, int slot) {
-	if (!s_running || !s_system || path.empty() || !Common::FSNode(Common::Path(path.c_str(), '/')).exists())
+bool scummvm_load(const char *path, int slot) {
+	char file[256], dir[256];
+	if (!s_running || !s_system || !copyPath(file, path) || !copyPath(dir, s_gameDir.c_str()) ||
+	    !Common::FSNode(Common::Path(file, '/')).exists())
 		return false;
-	const std::string dir = s_gameDir;
 	scummvm_stop();
-	s_loadPath = path;
+	s_loadPath = file;
 	s_loadSlot = slot;
 	return start(dir, true);
 }

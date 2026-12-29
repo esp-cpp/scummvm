@@ -89,8 +89,12 @@ public:
 	/// The last presented frame as RGB565 (for the save slot screenshots);
 	/// returns the number of pixels written (0 if there is none yet)
 	size_t snapshotRgb565(uint16_t *dst, size_t maxPixels, int &w, int &h) const;
-	/// Re-send the palette and the frame (the board's menu drew over them)
-	void refresh();
+	/// The board's menu has the display: nothing goes there until
+	/// releaseHold(), which sends the palette and the frame again (the menu drew
+	/// over them)
+	void hold() { _held = true; }
+	bool held() const { return _held; }
+	void releaseHold();
 	/// Free the screen, overlay, frame and cursor buffers (a game ended: the
 	/// next one makes them again)
 	void release();
@@ -124,6 +128,7 @@ private:
 	int _screenChangeId = 0;
 	uint32 _lastPresentMs = 0;
 	bool _dirty = true;
+	bool _held = false;
 };
 
 #endif
