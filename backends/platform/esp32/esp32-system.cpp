@@ -286,6 +286,12 @@ public:
 			return _vkbdRequested;
 		return ModularGraphicsBackend::getFeatureState(f);
 	}
+	/// The game's gone: the save manager with it, for its list of the saves'
+	/// directory is in the game's arena (SCUMM looks there as a state is loaded)
+	void renewSaves() {
+		delete _savefileManager;
+		_savefileManager = new Esp32SaveFileManager();
+	}
 	/// The game's gone: no virtual keyboard any more
 	void endVirtualKeyboard() {
 		_vkbdRequested = _vkbdOpen = false;
@@ -949,8 +955,7 @@ void endEngine() {
 	s_system->setPadJoystick(false);
 	s_system->endVirtualKeyboard();
 	s_system->dropEvents();
-	s_system->saves()->loadOnce.clear(); // (a load the game never made)
-	s_system->saves()->loadOnceSlot = -1;
+	s_system->renewSaves();
 	g_system->getEventManager()->getKeymapper()->cleanupGameKeymaps();
 	s_run.engine = nullptr;
 	s_run.metaEngine = nullptr;
@@ -1139,6 +1144,10 @@ void scummvm_prepare() {
 		ConfMan.registerDefault("subtitles", true);
 		ConfMan.registerDefault("talkspeed", 60);
 		ConfMan.registerDefault("confirm_exit", false);
+		// (scumm registers these as a v7 game runs, in the game's arena; made
+		// here, they are on the heap, and still good after it)
+		ConfMan.registerDefault("dimuse_sample_rate", 22050);
+		ConfMan.registerDefault("dimuse_low_latency_mode", false);
 		// singletons a game would otherwise make in its arena (which goes
 		// when the game ends): made now, in the heap
 		GUI::GuiManager::instance();
