@@ -260,6 +260,21 @@ void Graphics::setMouseBitmap(Common::String bitmapName) {
 	delete bitmap;
 }
 
+void Graphics::replaceMouseBitmap(Common::String bitmapName) {
+	Bitmap *bitmap = new Bitmap(_vm->_resource->loadBitmapFile(bitmapName));
+
+	CursorMan.replaceCursor(
+		bitmap->pixels,
+		bitmap->width,
+		bitmap->height,
+		bitmap->xoffset,
+		bitmap->yoffset,
+		0
+	);
+
+	delete bitmap;
+}
+
 void Graphics::popMouseBitmap() {
 	CursorMan.popCursor();
 }

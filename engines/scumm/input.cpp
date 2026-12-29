@@ -651,6 +651,11 @@ void ScummEngine::waitForBannerInput(int32 waitTime, Common::KeyState &ks, bool 
 			if (shouldQuit())
 				return;
 
+			// (a save asked for from outside, by the ESP32 backend's pause menu:
+			// the main loop writes it, so the banner goes)
+			if (_saveLoadFlag == 1 && !_saveTemporaryState)
+				return;
+
 			if (_closeBannerAndQueryQuitFlag) {
 				_closeBannerAndQueryQuitFlag = false;
 				Common::Event event;
@@ -677,6 +682,11 @@ void ScummEngine::waitForBannerInput(int32 waitTime, Common::KeyState &ks, bool 
 #endif
 
 			if (shouldQuit())
+				return;
+
+			// (a save asked for from outside, by the ESP32 backend's pause menu:
+			// the main loop writes it, so the banner goes)
+			if (_saveLoadFlag == 1 && !_saveTemporaryState)
 				return;
 
 			if (_closeBannerAndQueryQuitFlag && !_comiQuitMenuIsOpen) {

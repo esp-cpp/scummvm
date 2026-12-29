@@ -69,6 +69,7 @@ void Esp32GraphicsManager::release() {
 	_cursor = nullptr;
 	_cursorW = _cursorH = 0;
 	_cursorVisible = false;
+	_held = false;
 }
 
 bool Esp32GraphicsManager::ensureOut(size_t bytes) {
@@ -120,6 +121,8 @@ void Esp32GraphicsManager::initSize(uint width, uint height, const Graphics::Pix
 }
 
 void Esp32GraphicsManager::applyNativeSize() {
+	if (_held)
+		return;
 	auto &emu = BoxEmu::get();
 	if (_overlayVisible) {
 		emu.native_size(_overlay.w, _overlay.h);
@@ -145,7 +148,7 @@ void Esp32GraphicsManager::setPalette(const byte *colors, uint start, uint num) 
 	for (uint i = 0; i < 256; i++)
 		_pal565[next][i] = rgb565(_palette[i * 3], _palette[i * 3 + 1], _palette[i * 3 + 2]);
 	_palIndex = next;
-	if (!_overlayVisible)
+	if (!_overlayVisible && !_held)
 		BoxEmu::get().palette(_pal565[_palIndex], 256);
 	_dirty = true;
 }
@@ -180,7 +183,8 @@ void Esp32GraphicsManager::updateScreen() {
 	present();
 }
 
-void Esp32GraphicsManager::refresh() {
+void Esp32GraphicsManager::releaseHold() {
+	_held = false;
 	applyNativeSize();
 	_dirty = true;
 	present();
@@ -221,7 +225,7 @@ void Esp32GraphicsManager::drawCursor16(uint16_t *dst, int pitch, int w, int h) 
 }
 
 void Esp32GraphicsManager::present() {
-	if (!_out[0] || !_dirty)
+	if (!_out[0] || !_dirty || _held)
 		return;
 	// the display shows ~60 fps at most; a frame pushed while the video task
 	// is busy is dropped anyway

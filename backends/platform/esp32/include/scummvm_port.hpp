@@ -29,8 +29,8 @@ void scummvm_pause();
 void scummvm_resume();
 /// Save / load a state to / from `path` while parked (the game decides
 /// whether it can save now)
-bool scummvm_save(const std::string &path, int slot);
-bool scummvm_load(const std::string &path, int slot);
+bool scummvm_save(const char *path, int slot);
+bool scummvm_load(const char *path, int slot);
 /// Quit the game and wait for the engine to finish
 void scummvm_stop();
 /// scummvm_stop(), then everything scummvm_prepare() made freed: for a

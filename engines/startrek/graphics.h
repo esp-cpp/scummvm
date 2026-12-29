@@ -89,6 +89,11 @@ public:
 	 * called again.
 	 */
 	void setMouseBitmap(Common::String bitmapName);
+	/**
+	 * The bitmap in place of the one shown: for those that change as the mouse
+	 * moves or with every tick, which nothing pops.
+	 */
+	void replaceMouseBitmap(Common::String bitmapName);
 	void popMouseBitmap();
 	void toggleMouse(bool visible);
 
