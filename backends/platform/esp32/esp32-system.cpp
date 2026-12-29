@@ -142,6 +142,24 @@ public:
 	/// started to load a state)
 	Common::String loadOnce;
 	int loadOnceSlot = -1;
+	/// what became of the redirected state file: a game may write it a while
+	/// after it was asked to (SCUMM: at its loop's next turn)
+	enum class Written { NOT_YET, OK, FAILED };
+	Written written = Written::NOT_YET;
+	/// the game runs on until then: only its state is redirected, what else it
+	/// reads and writes is its own business
+	bool stateOnly = false;
+
+	void beginRedirect(const char *path, int slot) {
+		redirect = path;
+		redirectSlot = slot;
+		written = Written::NOT_YET;
+		stateOnly = false;
+	}
+	void endRedirect() {
+		redirect.clear();
+		redirectSlot = -1;
+	}
 
 	Common::InSaveFile *openForLoading(const Common::String &filename) override {
 		if (!loadOnce.empty() && isStateFile(filename, loadOnceSlot)) {
@@ -149,7 +167,7 @@ public:
 			loadOnce.clear();
 			return node.exists() ? node.createReadStream() : nullptr;
 		}
-		if (redirect.empty())
+		if (!isRedirected(filename))
 			return DefaultSaveFileManager::openForLoading(filename);
 		if (!isStateFile(filename, redirectSlot))
 			return nullptr;
@@ -157,21 +175,37 @@ public:
 		return node.exists() ? node.createReadStream() : nullptr;
 	}
 	Common::OutSaveFile *openForSaving(const Common::String &filename, bool compress) override {
-		if (redirect.empty())
+		if (!isRedirected(filename))
 			return DefaultSaveFileManager::openForSaving(filename, compress);
 		if (!isStateFile(filename, redirectSlot))
 			return new Common::OutSaveFile(new Common::MemoryWriteStreamDynamic(DisposeAfterUse::YES));
 		Common::FSNode node{Common::Path(redirect, '/')};
 		Common::SeekableWriteStream *s = node.createWriteStream(false);
-		return s ? new Common::OutSaveFile(s) : nullptr;
+		written = Written::FAILED; // (until the game has closed it, without an error)
+		return s ? new SlotFile(s, *this) : nullptr;
 	}
 	bool exists(const Common::String &filename) override {
-		if (redirect.empty())
+		if (!isRedirected(filename))
 			return DefaultSaveFileManager::exists(filename);
 		return isStateFile(filename, redirectSlot) && Common::FSNode(Common::Path(redirect, '/')).exists();
 	}
 
 private:
+	class SlotFile : public Common::OutSaveFile {
+	public:
+		SlotFile(Common::WriteStream *s, Esp32SaveFileManager &saves) : OutSaveFile(s), _saves(saves) {}
+		void finalize() override {
+			OutSaveFile::finalize();
+			_saves.written = err() ? Written::FAILED : Written::OK;
+		}
+
+	private:
+		Esp32SaveFileManager &_saves;
+	};
+
+	bool isRedirected(const Common::String &filename) const {
+		return !redirect.empty() && (!stateOnly || isStateFile(filename, redirectSlot));
+	}
 	static bool isStateFile(const Common::String &filename, int slot) {
 		return g_engine && slot >= 0 && filename.equalsIgnoreCase(g_engine->getSaveStateName(slot));
 	}
@@ -326,6 +360,7 @@ public:
 	std::string requestPath;
 	int requestSlot = 0;
 	uint32 _requestSinceMs = 0; // (when the request came)
+	bool _saveAsked = false;    // (the game was, and has not written the file yet)
 	bool requestOk = false;
 	SemaphoreHandle_t requestDone = xSemaphoreCreateBinary();
 	bool _quit = false;
@@ -464,21 +499,26 @@ void OSystem_Esp32::service() {
 			// (a game saves at some moments only, e.g. Star Trek while it
 			// waits for input: not one here, it runs on to the next place it
 			// parks, and the save is tried there; for 2 s at most)
-			if (r != Request::NONE && g_engine && !g_engine->canSaveGameStateCurrently() &&
+			if (r != Request::NONE && !_saveAsked && g_engine && !g_engine->canSaveGameStateCurrently() &&
 			    getMillis() - _requestSinceMs < 2000)
 				break;
 			if (r != Request::NONE) {
-				saves()->redirect = requestPath.c_str();
-				saves()->redirectSlot = requestSlot;
-				if (!g_engine) {
-					requestOk = false;
-				} else {
+				if (!_saveAsked) {
+					saves()->beginRedirect(requestPath.c_str(), requestSlot);
 					// (the game's own rules: not during a cutscene, etc.)
-					requestOk = g_engine->canSaveGameStateCurrently() &&
-					            g_engine->saveGameState(requestSlot, Common::String::format("Slot %d", requestSlot)).getCode() == Common::kNoError;
+					_saveAsked = g_engine && g_engine->canSaveGameStateCurrently() &&
+					             g_engine->saveGameState(requestSlot, Common::String::format("Slot %d", requestSlot)).getCode() == Common::kNoError;
 				}
-				saves()->redirect.clear();
-				saves()->redirectSlot = -1;
+				// (SCUMM only takes note of it, and saves at its loop's next
+				// turn: it runs on until the file is written, 5 s at most)
+				if (_saveAsked && saves()->written == Esp32SaveFileManager::Written::NOT_YET &&
+				    getMillis() - _requestSinceMs < 5000) {
+					saves()->stateOnly = true;
+					break;
+				}
+				requestOk = _saveAsked && saves()->written == Esp32SaveFileManager::Written::OK;
+				_saveAsked = false;
+				saves()->endRedirect();
 				request = Request::NONE;
 				xSemaphoreGive(requestDone);
 			}
@@ -1124,6 +1164,8 @@ static bool start(const std::string &game_dir, bool paused) {
 	s_system->_quit = false;
 	s_system->quitRequested = false;
 	s_system->pauseRequested = paused;
+	s_system->_saveAsked = false;
+	s_system->saves()->endRedirect();
 	s_system->getMixer()->stopAll();
 	auto &emu = BoxEmu::get();
 	emu.audio_sample_rate(kSampleRate);
